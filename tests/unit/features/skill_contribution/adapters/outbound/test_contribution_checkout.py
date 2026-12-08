@@ -1,5 +1,3 @@
-import subprocess
-from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import pytest
@@ -14,21 +12,7 @@ from ritebook.features.skill_contribution.application.dtos import (
 from ritebook.features.skill_contribution.application.errors import (
     ContributionGitError,
 )
-
-
-class RecordingRunner:
-    def __init__(
-        self,
-        responses: dict[tuple[str, ...], tuple[int, str, str]] | None = None,
-    ) -> None:
-        self.responses = responses or {}
-        self.commands: list[list[str]] = []
-
-    def __call__(self, command: Sequence[str]) -> subprocess.CompletedProcess[str]:
-        recorded = list(command)
-        self.commands.append(recorded)
-        returncode, stdout, stderr = self.responses.get(tuple(recorded), (0, "", ""))
-        return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+from tests.skill_contribution_support import RecordingRunner
 
 
 def test_contribution_checkout_creates_safe_timestamped_branch() -> None:

@@ -398,7 +398,7 @@ from the shown target path:
 
 | Acceptance checks | Current evidence |
 | --- | --- |
-| AC1 | Direct-install reconciliation/transaction unit tests, `test_installation_process_recovery.py`, and installed-wheel direct-install workflows retain locking, rollback, and recovery coverage. |
+| AC1 | Direct-install reconciliation unit tests, filesystem transaction integration tests, `test_installation_process_recovery.py`, and installed-wheel direct-install workflows retain locking, rollback, and recovery coverage. |
 | AC2 | Reconciliation refresh ordering/failure tests, index-refresher tests, advancing-source interruption fixtures, and installed-wheel exact/collection selection. |
 | AC3 | Canonical tree digest and filesystem-installer tests retain content, path, executable-bit, symlink, and special-file checks. |
 | AC4, AC7 | Mixed successful/edited/unmanaged reconciliation, deterministic partial-state rendering, terminal-safe CLI tests, and installed-wheel force and contribution workflows. |

@@ -222,7 +222,7 @@ conventional-commits/SKILL.md: metadata values must be strings.
 
 ### Commands and validation
 
-- Focused tests: `PYTEST_ADDOPTS='tests/unit/features/skill_linter' make test`
+- Focused tests: `PYTEST_ADDOPTS='tests/unit/features/skill_linter tests/integration/features/skill_linter tests/integration/adapters/outbound tests/unit/adapters/inbound/cli/test_adapter.py' make test`
 - Quality gate: `make quality`
 - Manual verification: `uv run ritebook skills lint --root <path>`
 
@@ -233,7 +233,10 @@ conventional-commits/SKILL.md: metadata values must be strings.
 - `src/ritebook/features/skill_linter/adapters/inbound/`: CLI integration.
 - `src/ritebook/features/skill_linter/adapters/outbound/`: discovery and frontmatter
   adapters.
-- `tests/unit/features/skill_linter/`: focused application and adapter tests.
+- `tests/unit/features/skill_linter/`: application and publisher precheck tests.
+- `tests/integration/features/skill_linter/` and `tests/integration/adapters/outbound/`:
+  linter and shared filesystem discovery and frontmatter tests.
+- `tests/unit/adapters/inbound/cli/test_adapter.py`: CLI argument mapping, exit codes, and diagnostics.
 - `LintSkillsResult.discovered_skill_count` is the raw discovery count.
   `SkillValidationReport.validated_skill_count` remains the parsed-header count
   passed to field validation. `LintSkillsResult.validated_skills` is populated
@@ -299,7 +302,7 @@ conventional-commits/SKILL.md: metadata values must be strings.
 | AC3 | R3 | Render multiple validation, parse, read, UTF-8, symlink, and control-character failures. | Findings use stable path/message ordering, controls are visible ASCII escapes, ordinary Unicode is preserved, and raw skill contents are not emitted. | Application ordering and CLI rendering tests. |
 | AC4 | R4 | Lint a valid, invalid, or empty catalog and pass the result through the publisher precheck. | Successful regular candidates produce the exact deterministic snapshot, failures produce no partial snapshot, empty catalogs produce an empty snapshot, and no second discovery or parse occurs. | Linter application, precheck adapter, and publisher application tests. |
 | AC5 | R1-R4 | Publisher or contribution validation receives linter failure. | The same validation rules apply and the caller cannot publish or commit invalid skill content. | Publisher and contribution adapter tests. |
-| AC6 | R1-R4 | Execute the focused linter unit suite. | Application, adapter, and CLI behaviors represented by this specification pass without live network or global-state dependencies. | `PYTEST_ADDOPTS='tests/unit/features/skill_linter' make test`. |
+| AC6 | R1-R4 | Execute the focused linter tests. | Application, adapter, and CLI behaviors represented by this specification pass without live network or global-state dependencies. | Run the [focused tests](#commands-and-validation). |
 | AC7 | R2-R4 | Validate one explicit committed `SKILL.md` through the application API. | The result uses the same header parser, name checks, normalized description, and deterministic issues as catalog linting without running catalog discovery. | Single-file linter application and adapter tests. |
 
 ## Assumptions

@@ -235,7 +235,7 @@ and diagnostics must state each field's semantic role.
 
 ### Commands and validation
 
-- Focused tests: `PYTEST_ADDOPTS='tests/unit/shared_kernel tests/unit/features/index_registry' make test`
+- Focused tests: `PYTEST_ADDOPTS='tests/unit/shared_kernel tests/unit/features/index_registry tests/integration/features/index_registry' make test`
 - Quality gate: `make quality`
 - Manual verification: inspect a generated schema-v1 `ritebook-index.json` and
   verify consumers reject invalid catalog paths and provenance.

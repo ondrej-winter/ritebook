@@ -51,6 +51,10 @@ The Ruff hooks check without rewriting Python files. Ruff, ty, and pytest run
 when Python files, `pyproject.toml`, `uv.lock`, `Makefile`, or
 `.pre-commit-config.yaml` change.
 
+For an interactive commit, `make commit` runs pre-commit, sends staged diffs
+to Fabrica's model, and prompts you to approve the proposed message. For a
+non-interactive commit, review the staged diff and use `git commit -m "<message>"`.
+
 Run the standard local quality gate:
 
 ```bash

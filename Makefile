@@ -24,7 +24,7 @@ help: ## Show available targets
 	@echo "  make docker-e2e        Build and run Docker E2E"
 	@echo "  make verify            Run quality, build, and Docker E2E"
 	@echo "  make pre-commit        Run all configured pre-commit hooks"
-	@echo "  make commit            Run pre-commit and create a confirmed Fabrica commit"
+	@echo "  make commit            Send staged diffs to a model and confirm the commit interactively"
 	@echo "  make deps-tree         Show the full dependency tree"
 	@echo "  make deps-outdated     Show outdated top-level dependencies"
 	@echo "  make deps-audit        Audit locked dependencies with uv (preview)"
@@ -85,7 +85,7 @@ verify: ## Run quality, build, and Docker E2E
 pre-commit: ## Run all configured pre-commit hooks
 	uv run --locked pre-commit run --all-files
 
-commit: ## Run pre-commit and create a confirmed commit with Fabrica
+commit: ## Run pre-commit, send staged diffs to a model, and prompt for confirmation
 	uv run --locked fabrica $(FABRICA_GLOBAL_OPTIONS) commit \
 	  --skill conventional-commits \
 	  --skill-root .agents/skills \

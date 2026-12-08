@@ -302,9 +302,9 @@ register the index from a Git URL and reinstall to regenerate `ritebook.lock`.
   owns use cases, ports, DTOs, and application errors.
 - [`src/ritebook/features/skill_contribution/adapters/`](../../src/ritebook/features/skill_contribution/adapters/)
   owns the feature CLI and outbound I/O.
-- [`tests/unit/features/skill_contribution/`](../../tests/unit/features/skill_contribution/)
-  mirrors feature ownership; [`tests/integration/`](../../tests/integration/)
-  and [`tests/e2e/`](../../tests/e2e/) verify real local workflows.
+- [Contribution unit tests](../../tests/unit/features/skill_contribution/) exercise
+  application and adapter behavior through fakes. [Contribution integration tests](../../tests/integration/features/skill_contribution/)
+  exercise real files and Git checkouts. [E2E tests](../../tests/e2e/) cover installed CLI workflows.
 - `src/ritebook/adapters/inbound/cli/parser.py` defines command arguments;
   `src/ritebook/adapters/inbound/cli/adapter.py` dispatches to feature CLI facades;
   `src/ritebook/cli.py` wires dependencies.
@@ -405,7 +405,7 @@ network access. Git tests should use temporary local repositories or fakes.
 Run focused tests through the Makefile, then the complete verification gate:
 
 ```bash
-PYTEST_ADDOPTS='tests/unit/features/skill_contribution tests/unit/adapters/inbound/cli/test_adapter.py' make test
+PYTEST_ADDOPTS='tests/unit/features/skill_contribution tests/integration/features/skill_contribution tests/unit/adapters/inbound/cli/test_adapter.py' make test
 make verify
 ```
 

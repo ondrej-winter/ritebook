@@ -1,5 +1,4 @@
 from datetime import UTC, datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 
@@ -133,10 +132,7 @@ def test_publish_index_writes_empty_catalog() -> None:
     assert writer.written_catalogs[0].skills == ()
 
 
-def test_publish_index_stores_explicit_portable_catalog_root_for_absolute_scan_root(
-    tmp_path: Path,
-) -> None:
-    absolute_skills_root = str(tmp_path / "skills")
+def test_publish_index_stores_explicit_portable_catalog_root_for_absolute_scan_root() -> None:
     writer = FakeIndexWriter()
     use_case = PublishIndex(
         precheck=FakePrecheck(),
@@ -147,7 +143,7 @@ def test_publish_index_stores_explicit_portable_catalog_root_for_absolute_scan_r
     use_case.execute(
         PublishIndexCommand(
             index_name="company-skills",
-            skills_root=absolute_skills_root,
+            skills_root="/repo/skills",
             published_skills_root="skills",
         ),
     )

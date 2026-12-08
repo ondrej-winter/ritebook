@@ -1,0 +1,345 @@
+import hashlib
+import json
+import stat
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+
+from ritebook.features.skill_installation.adapters.outbound import (
+    JsonInstallationStateAdapter,
+)
+from ritebook.features.skill_installation.application.dtos import (
+    InstallationWorkflow,
+    OwnedInstallation,
+)
+from ritebook.features.skill_installation.application.errors import (
+    InstallationPersistenceError,
+)
+from tests.skill_installation_support import owned_installation
+
+
+def test_json_installation_state_resolves_direct_and_sync_operation_paths(
+    tmp_path: Path,
+) -> None:
+    adapter = JsonInstallationStateAdapter()
+    direct_registry = tmp_path / "config" / "installations.json"
+    requirements_file = tmp_path / "project" / "config" / "ritebook.toml"
+    lockfile = tmp_path / "project" / "custom.lock"
+
+    direct = adapter.direct_paths(str(direct_registry))
+    sync = adapter.sync_paths(
+        requirements_file=str(requirements_file),
+        lockfile_path=str(lockfile),
+    )
+
+    assert direct.ownership_path == str(direct_registry)
+    assert direct.lock_path == str(direct_registry.parent / "installation.lock")
+    assert direct.journal_path == str(
+        direct_registry.parent / "installation-transaction.json",
+    )
+    assert sync.lockfile_path == str(lockfile)
+
+
+def test_json_installation_state_round_trips_strict_schema_v3_ownership(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / ".ritebook" / "installations.json"
+    adapter = JsonInstallationStateAdapter()
+    entries = (
+        owned_installation(target=".agents/skills/zeta", skill_name="zeta"),
+        owned_installation(target=".agents/skills/alpha", skill_name="alpha"),
+    )
+
+    state_file = adapter.ownership_file(entries, str(path))
+    path.parent.mkdir(parents=True)
+    path.write_bytes(state_file.content)
+    path.chmod(0o600)
+
+    result = adapter.read_ownership(str(path))
+    payload = _read_json(path)
+
+    assert result.entries == tuple(sorted(entries, key=lambda entry: entry.target_id))
+    assert result.digest == _bytes_digest(state_file.content)
+    assert payload["schema_version"] == 3
+    assert payload["installations"][0]["source_branch"] == "refs/heads/main"
+    assert [entry["target_id"] for entry in payload["installations"]] == sorted(entry.target_id for entry in entries)
+    assert state_file.private is True
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_json_installation_state_does_not_restore_undesired_local_ownership(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / ".ritebook" / "installations.json"
+    adapter = JsonInstallationStateAdapter()
+    current = owned_installation(target=".agents/skills/current", skill_name="current")
+    legacy_undesired = owned_installation(
+        target=".agents/skills/removed",
+        skill_name="removed",
+        desired=False,
+    )
+    state_file = adapter.ownership_file((current, legacy_undesired), str(path))
+    path.parent.mkdir(parents=True)
+    path.write_bytes(state_file.content)
+
+    result = adapter.read_ownership(str(path))
+
+    assert [entry.skill_name for entry in result.entries] == ["current"]
+    assert result.digest == _bytes_digest(state_file.content)
+
+
+def test_json_installation_state_reads_missing_state_as_an_absent_snapshot(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "missing.json"
+
+    snapshot = JsonInstallationStateAdapter().read_ownership(str(path))
+
+    assert snapshot.entries == ()
+    assert snapshot.digest is None
+
+
+def test_json_installation_state_bootstraps_sync_ownership_from_schema_v3_lock(
+    tmp_path: Path,
+) -> None:
+    requirements_file = tmp_path / "project" / "ritebook.toml"
+    lockfile_path = requirements_file.parent / "ritebook.lock"
+    entry = owned_installation(target=".agents/skills/code-review")
+    state_file = JsonInstallationStateAdapter().lockfile(
+        (entry,),
+        (),
+        str(lockfile_path),
+        requirements_file="ritebook.toml",
+    )
+    lockfile_path.parent.mkdir(parents=True)
+    lockfile_path.write_bytes(state_file.content)
+
+    result = JsonInstallationStateAdapter().read_lockfile_ownership(
+        str(lockfile_path),
+        requirements_file=str(requirements_file),
+    )
+
+    assert result.entries == (
+        OwnedInstallation(
+            workflow=InstallationWorkflow.SYNC,
+            requirement=entry.requirement,
+            index_name=entry.index_name,
+            skill_name=entry.skill_name,
+            target=entry.target,
+            target_id=entry.target_id,
+            canonical_target=str(
+                (requirements_file.parent / entry.target).resolve(strict=False),
+            ),
+            source=entry.source,
+            source_type=entry.source_type,
+            source_revision=entry.source_revision,
+            source_branch=entry.source_branch,
+            index_digest=entry.index_digest,
+            index_schema_version=entry.index_schema_version,
+            skill_path=entry.skill_path,
+            skill_file=entry.skill_file,
+            installed_tree_digest=entry.installed_tree_digest,
+            desired=entry.desired,
+            status=entry.status,
+            target_ref=entry.target_ref,
+        ),
+    )
+    assert result.digest == _bytes_digest(state_file.content)
+
+
+def test_json_installation_state_does_not_bootstrap_undesired_lock_entries(
+    tmp_path: Path,
+) -> None:
+    requirements_file = tmp_path / "project" / "ritebook.toml"
+    lockfile_path = requirements_file.parent / "ritebook.lock"
+    current = owned_installation(target=".agents/skills/current", skill_name="current")
+    legacy_undesired = owned_installation(
+        target=".agents/skills/removed",
+        skill_name="removed",
+        desired=False,
+    )
+    state_file = JsonInstallationStateAdapter().lockfile(
+        (current, legacy_undesired),
+        (),
+        str(lockfile_path),
+        requirements_file="ritebook.toml",
+    )
+    lockfile_path.parent.mkdir(parents=True)
+    lockfile_path.write_bytes(state_file.content)
+
+    result = JsonInstallationStateAdapter().read_lockfile_ownership(
+        str(lockfile_path),
+        requirements_file=str(requirements_file),
+    )
+
+    assert [entry.skill_name for entry in result.entries] == ["current"]
+    assert result.digest == _bytes_digest(state_file.content)
+
+
+def test_json_installation_state_hashes_the_exact_bytes_it_parses(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "installations.json"
+    content = b'{ "schema_version": 3, "installations": [] }\n'
+    path.write_bytes(content)
+
+    snapshot = JsonInstallationStateAdapter().read_ownership(str(path))
+
+    assert snapshot.entries == ()
+    assert snapshot.digest == _bytes_digest(content)
+
+
+@pytest.mark.parametrize(
+    "entry_override",
+    [
+        {
+            "target": "../outside",
+            "target_id": f"sha256:{hashlib.sha256(b'../outside').hexdigest()}",
+        },
+        {"target_id": f"sha256:{'e' * 64}"},
+        {"source": "../local", "source_type": "local_git_repo"},
+        {"source_branch": None},
+        {"unexpected": True},
+    ],
+)
+def test_json_installation_state_rejects_unsafe_lock_bootstrap_entries(
+    tmp_path: Path,
+    entry_override: dict[str, object],
+) -> None:
+    requirements_file = tmp_path / "project" / "ritebook.toml"
+    lockfile_path = requirements_file.parent / "ritebook.lock"
+    entry = _lock_entry_json(owned_installation())
+    entry.update(entry_override)
+    lockfile_path.parent.mkdir(parents=True)
+    lockfile_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "requirements_file": "ritebook.toml",
+                "state": "complete",
+                "skills": [entry],
+                "issues": [],
+            },
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        InstallationPersistenceError,
+        match=r"ritebook\.lock|target|source",
+    ):
+        JsonInstallationStateAdapter().read_lockfile_ownership(
+            str(lockfile_path),
+            requirements_file=str(requirements_file),
+        )
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "legacy",
+        "schema-v2",
+        "unknown-root",
+        "unknown-entry",
+    ],
+)
+def test_json_installation_state_rejects_legacy_or_unknown_ownership_fields(
+    tmp_path: Path,
+    scenario: str,
+) -> None:
+    path = tmp_path / "installations.json"
+    if scenario == "legacy":
+        payload: dict[str, object] = {"schema_version": 1, "installations": []}
+    elif scenario == "schema-v2":
+        payload = {"schema_version": 2, "installations": []}
+    elif scenario == "unknown-root":
+        payload = {
+            "schema_version": 3,
+            "installations": [],
+            "unexpected": True,
+        }
+    else:
+        payload = {
+            "schema_version": 3,
+            "installations": [{**_owned_json(), "unexpected": True}],
+        }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(
+        InstallationPersistenceError,
+        match=r"schema version 3|malformed",
+    ):
+        JsonInstallationStateAdapter().read_ownership(str(path))
+
+
+def test_json_installation_state_rejects_ownership_without_source_branch(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "installations.json"
+    entry = _owned_json()
+    del entry["source_branch"]
+    path.write_text(
+        json.dumps({"schema_version": 3, "installations": [entry]}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(InstallationPersistenceError, match="malformed"):
+        JsonInstallationStateAdapter().read_ownership(str(path))
+
+
+def _owned_json() -> dict[str, object]:
+    entry = owned_installation()
+    return {
+        "workflow": entry.workflow.value,
+        "requirement": entry.requirement,
+        "index_name": entry.index_name,
+        "skill_name": entry.skill_name,
+        "target": entry.target,
+        "target_id": entry.target_id,
+        "canonical_target": entry.canonical_target,
+        "source": entry.source,
+        "source_type": entry.source_type,
+        "source_revision": entry.source_revision,
+        "source_branch": entry.source_branch,
+        "index_digest": entry.index_digest,
+        "index_schema_version": entry.index_schema_version,
+        "skill_path": entry.skill_path,
+        "skill_file": entry.skill_file,
+        "installed_tree_digest": entry.installed_tree_digest,
+        "desired": entry.desired,
+        "status": entry.status.value,
+        "target_ref": entry.target_ref,
+    }
+
+
+def _lock_entry_json(entry: OwnedInstallation) -> dict[str, object]:
+    data: dict[str, object] = {
+        "requirement": entry.requirement,
+        "index_name": entry.index_name,
+        "skill_name": entry.skill_name,
+        "target": entry.target,
+        "target_id": entry.target_id,
+        "source": entry.source,
+        "source_type": entry.source_type,
+        "source_revision": entry.source_revision,
+        "source_branch": entry.source_branch,
+        "index_digest": entry.index_digest,
+        "index_schema_version": entry.index_schema_version,
+        "skill_path": entry.skill_path,
+        "skill_file": entry.skill_file,
+        "installed_tree_digest": entry.installed_tree_digest,
+        "desired": entry.desired,
+        "status": entry.status.value,
+    }
+    if entry.target_ref is not None:
+        data["target_ref"] = entry.target_ref
+    return data
+
+
+def _bytes_digest(value: bytes) -> str:
+    return f"sha256:{hashlib.sha256(value).hexdigest()}"
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    return cast("dict[str, Any]", json.loads(path.read_text(encoding="utf-8")))

@@ -265,7 +265,7 @@ Requirements:
 - If the published name inside the refreshed `ritebook-index.json` changes,
   Ritebook keeps the local alias and records the refreshed published name.
 - `indexes update` requires exactly one target mode: `<local-alias>` or `--all`.
-- `update-index --all` refreshes all registered indexes in deterministic
+- `indexes update --all` refreshes all registered indexes in deterministic
   local-alias order.
 - If one index fails during `--all`, Ritebook continues updating the others,
   reports failed local aliases to stderr, and exits non-zero after the batch.
@@ -562,9 +562,9 @@ Failed to update 1 index(es): platform-skills
   owns use cases, ports, DTOs, and application errors.
 - [`src/ritebook/features/index_registry/adapters/`](../../src/ritebook/features/index_registry/adapters/)
   owns the feature CLI and outbound I/O.
-- [`tests/unit/features/index_registry/`](../../tests/unit/features/index_registry/)
-  mirrors feature ownership; [`tests/integration/`](../../tests/integration/)
-  and [`tests/e2e/`](../../tests/e2e/) verify real local workflows.
+- [Registry unit tests](../../tests/unit/features/index_registry/) exercise pure
+  parsing and use cases through fakes. [Registry integration tests](../../tests/integration/features/index_registry/)
+  exercise filesystem and Git adapters. [E2E tests](../../tests/e2e/) cover installed CLI workflows.
 - `src/ritebook/adapters/inbound/cli/parser.py` defines command arguments;
   `src/ritebook/adapters/inbound/cli/adapter.py` dispatches to feature CLI facades;
   `src/ritebook/cli.py` wires dependencies.
@@ -677,7 +677,7 @@ Publisher catalog metadata lives in
 
 - `indexes add` maps CLI args into application command DTOs.
 - `indexes update` maps CLI args into application command DTOs.
-- `update-index --all` maps CLI args into application command DTOs.
+- `indexes update --all` maps CLI args into application command DTOs.
 - `indexes update` rejects missing or conflicting target modes.
 - `indexes list` maps CLI args into application command DTOs.
 - `skills list` maps filtering, registry-path, and description flags into its
@@ -693,7 +693,7 @@ Publisher catalog metadata lives in
 Run focused tests through the Makefile, then the complete verification gate:
 
 ```bash
-PYTEST_ADDOPTS='tests/unit/features/index_registry' make test
+PYTEST_ADDOPTS='tests/unit/features/index_registry tests/integration/features/index_registry tests/unit/adapters/inbound/cli/test_adapter.py' make test
 make verify
 ```
 
@@ -718,7 +718,7 @@ make verify
   `<collection>/<skill>` at add, update, and cached-index read boundaries.
 - Preserve the previous cached index when `indexes update` fails validation.
 - Reject dirty local Git repositories before binding an index.
-- Continue after per-index failures during `update-index --all`.
+- Continue after per-index failures during `indexes update --all`.
 
 ### Changes requiring specification approval
 

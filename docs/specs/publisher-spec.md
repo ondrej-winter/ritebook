@@ -168,7 +168,9 @@ architecture.
   DTOs.
 - `src/ritebook/features/publisher/adapters/`: publisher CLI command and JSON index
   writer adapters. Skill discovery and YAML parsing remain owned by the linter.
-- `tests/unit/features/publisher/`: focused tests mirroring source ownership.
+- `tests/unit/features/publisher/`: catalog rules and application orchestration.
+- `tests/integration/features/publisher/`: JSON index writes to a real filesystem.
+- `tests/unit/adapters/inbound/cli/test_adapter.py`: CLI argument mapping, output, and errors.
 - `docs/specs/publisher-spec.md`: this specification.
 - `docs/specs/skill-linter-spec.md`: the validation contract consumed by publisher.
 
@@ -181,9 +183,16 @@ architecture.
 
 ### Commands and validation
 
-When changing this workflow, run focused checks, then `make verify` before
-handoff. It checks formatting, linting, typing, import contracts, and non-E2E
-tests, builds distributions, and runs the clean installed-wheel Docker E2E gate.
+Run the focused publisher checks from the repository root:
+
+```bash
+make architecture
+PYTEST_ADDOPTS='tests/unit/features/publisher tests/integration/features/publisher tests/unit/adapters/inbound/cli/test_adapter.py' make test
+```
+
+Then run `make verify` before handoff. It checks formatting, linting, typing,
+import contracts, and non-E2E tests, builds distributions, and runs the clean
+installed-wheel Docker E2E gate.
 
 Dependency changes must update both `pyproject.toml` and `uv.lock`.
 
@@ -256,7 +265,7 @@ network access.
 | AC2 | R2 | The linter encounters root skills, collection children, duplicate names at distinct paths, hidden directories, over-deep candidates, mixed nodes, symlinks, or an empty root. | Valid entries are mapped once into an exact deterministic snapshot; empty roots produce an empty catalog; invalid input exposes no partial entries; the publisher does not rediscover or reparse. | Linter adapter, precheck adapter, and publisher application tests. |
 | AC3 | R3 | Ritebook serializes and replaces an index, including simulated write, flush, sync, replacement, or unsafe-symlink failures. | Schema-v1 fields and required descriptions are emitted with two-space deterministic JSON; failures preserve prior content and clean owned temporary files; no publisher provenance fields are embedded. | JSON writer and schema tests. |
 | AC4 | R4 | Invoke `indexes publish` with valid arguments, missing or invalid roots, and validation failures. | Arguments map to one explicit skills root and published name, success output is concise, and errors are actionable without exposing skill contents. | CLI adapter tests. |
-| AC5 | R1-R4 | Review source ownership and execute focused publisher tests. | The implementation follows vertical-slice hexagonal boundaries and covers precheck snapshot consumption, generation, output, and CLI behavior without a publisher discovery adapter. | `make architecture` and `PYTEST_ADDOPTS='tests/unit/features/publisher' make test`. |
+| AC5 | R1-R4 | Review source ownership and execute focused publisher tests. | The implementation follows vertical-slice hexagonal boundaries and covers precheck snapshot consumption, generation, output, and CLI behavior without a publisher discovery adapter. | Run the [focused publisher checks](#commands-and-validation). |
 | AC6 | R1-R4 | Run the documented implementation handoff gates. | Formatting, linting, type checking, import contracts, non-E2E tests, package build, and Docker E2E all succeed. | Commands recorded under Implementation and Verification Evidence. |
 
 ## Assumptions

@@ -2,19 +2,18 @@
 name: performance-optimization
 description: Optimizes software performance using measurement-driven diagnosis, targeted fixes, and regression guards. Use when performance requirements exist, users or monitoring report slow behavior, a regression is suspected, or profiling reveals bottlenecks that need fixing.
 metadata:
-  version: "1.4.4"
-  last-verified: "2026-10-01T09:34:17+02:00"
+  version: "1.6.2"
+  last-verified: "2026-11-14T19:04:36+00:00"
 ---
 
 # Performance Optimization
 
 ## Overview
 
-Measure before optimizing. Performance work without measurement is guessing, and
-guessing leads to premature optimization that adds complexity without improving
-what matters. Establish a baseline, identify the actual bottleneck, apply the
-smallest targeted fix, measure again, and add a guard so the issue does not
-return.
+Measure before optimizing. Without measurement, guesswork leads to premature
+optimization that adds complexity without improving what matters. Establish a
+baseline, identify the actual bottleneck, apply the smallest targeted fix, measure
+again, and add a guard so the issue does not return.
 
 Use concrete technology guidance only after identifying the system type and the
 metric that matters. A web page, batch job, API, database query, command-line
@@ -87,10 +86,22 @@ Use complementary measurement sources when possible:
 - profiles, traces, logs, query plans, and resource metrics to locate bottlenecks
 - representative fixtures, datasets, network conditions, and concurrency levels
 
+Use synthetic or minimized data and protect profiles, traces and heap captures
+from exposing secrets or personal data. Run load tests against an isolated or
+explicitly authorized target, with bounded load and stopping thresholds; a
+measurement request does not authorize disrupting production or third parties.
+
 For noisy metrics, run enough repetitions to distinguish the change from normal
 variation. Report a suitable summary such as a percentile, range, confidence
 interval, or other distribution measure, and include the sample count instead of
 relying on one unusually fast or slow run.
+
+For load tests, record offered request rate, achieved throughput, concurrency,
+duration, completed/failed/timed-out counts, and the latency boundary, including
+queue wait when relevant. A generator that waits for each response can reduce
+offered load as the system slows; verify that its arrival model matches the
+workload and that the generator itself is not saturated. Do not report only the
+latency of successful requests while omitting overload failures.
 
 Record the baseline in a format that can be compared after the fix:
 
@@ -146,7 +157,7 @@ Prefer removing unnecessary work before adding caches or complex infrastructure.
 Common targets include repeated dependent reads, unbounded processing, repeated
 expensive computation, unbounded caches or queues, and oversized artifacts or
 payloads. Apply only the pattern supported by the measurements. For detailed
-technology-neutral examples, see `references/optimization-patterns.md`.
+technology-neutral examples, see [optimization patterns](references/optimization-patterns.md).
 
 ### Step 4: Verify the fix
 
@@ -171,8 +182,10 @@ Evidence: <profile, trace, log, test run, dashboard, or benchmark reference>
 ```
 
 If the metric did not improve enough, keep the measurement and repeat the
-workflow. Failed optimizations are useful evidence when they rule out a suspected
-cause.
+workflow. Discard or revise the attempted optimization when it adds cost without
+a demonstrated benefit. Retain it only for a separately justified requirement,
+without claiming a performance win. Failed optimizations are useful evidence
+when they rule out a suspected cause.
 
 ### Step 5: Guard against regression
 
@@ -197,7 +210,7 @@ Use placeholders for project-specific commands:
 ## Domain-specific guidance
 
 Load domain guidance only when it matches the measured system. For browser-facing
-work, see `references/web-performance.md` for web metrics and investigation
+work, see [web performance](references/web-performance.md) for web metrics and investigation
 examples.
 
 ## Performance budgets
@@ -221,11 +234,11 @@ benchmarking tool.
 ## See also
 
 - For a concise planning and verification checklist, see
-  `references/performance-checklist.md`.
+  [performance checklist](references/performance-checklist.md).
 - For common bottleneck-removal patterns, see
-  `references/optimization-patterns.md`.
+  [optimization patterns](references/optimization-patterns.md).
 - For browser-specific metrics and investigation prompts, see
-  `references/web-performance.md`.
+  [web performance](references/web-performance.md).
 
 ## Common rationalizations
 

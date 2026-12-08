@@ -1,6 +1,7 @@
 # Client adapters
 
-Sources checked: **2026-10-15**. These are documentation- or source-backed
+Sources checked on **2026-10-15**, with the VS Code nested-instruction settings
+rechecked on **2026-12-07**. These are documentation- or source-backed
 starting points, not observations of the user's installed clients. Recheck every
 affected official source when changing compatibility guidance, introducing a
 client, migrating a layout, or encountering behavior that conflicts with this
@@ -54,8 +55,10 @@ not load project `AGENTS.md` directly.
 Use `/memory` to inspect loaded instruction paths where the installed version
 supports that display. If direct loading is unavailable, or an applicable
 `CLAUDE.md` is retained under `claude-md-or-agents-md` or `claude-md`, use the
-bundled `@AGENTS.md` adapter as a fallback. `managed-only` excludes that project
-adapter too. Neither native root loading nor root import itself loads every
+bundled import adapter as a fallback. Resolve the import relative to the file
+containing it. A root `CLAUDE.md` imports `@AGENTS.md`. An existing
+`.claude/CLAUDE.md` imports the same root policy with `@../AGENTS.md`.
+`managed-only` excludes that project adapter too. Neither native root loading nor root import itself loads every
 descendant instruction file. Native nested `AGENTS.md` loads when the Read tool
 opens a file in that subtree; under the default setting, applicable Claude files
 can displace it. Test scoped behavior separately.
@@ -112,9 +115,10 @@ Treat "Copilot" as incomplete compatibility information: identify the IDE,
 feature, and selected agent harness, such as VS Code chat with its Local harness,
 code review, GitHub.com chat, cloud agent, or CLI. The official support matrix
 differs across these surfaces. VS Code documents harness-specific instruction
-settings; Local-harness nested `AGENTS.md` support is experimental and controlled
-by `chat.useNestedAgentsMdFiles`, disabled by default. Do not generalize that
-setting to every harness.
+settings. For the Local harness, nested `AGENTS.md` discovery requires both
+`chat.useAgentsMdFile` and `chat.useNestedAgentsMdFiles`. Nested discovery is
+experimental and off by default. The Copilot harness uses its own path-based
+discovery. Verify the selected harness before diagnosing a missing scoped file.
 
 Do not create `.github/copilot-instructions.md` automatically for a surface that
 already consumes the canonical source. For a surface that requires it, verify the
@@ -131,6 +135,7 @@ Sources:
 - [Copilot support by surface](https://docs.github.com/en/copilot/reference/custom-instructions-support)
 - [Copilot customization cheat sheet](https://docs.github.com/en/copilot/reference/customization-cheat-sheet)
 - [VS Code custom instructions](https://code.visualstudio.com/docs/agent-customization/custom-instructions)
+- [VS Code nested instruction discovery by harness](https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference#_nested-project-instructions)
 
 ## Projections and generated copies
 

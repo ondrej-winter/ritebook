@@ -2,8 +2,8 @@
 name: idea-refine
 description: Refine raw ideas into actionable concepts through divergent exploration, convergent evaluation, assumption testing, and a final one-page brief. Use when an idea is vague, over-scoped, solution-led, or needs pressure-testing before planning or implementation.
 metadata:
-  version: "1.1.2"
-  last-verified: "2026-09-30T20:31:51+02:00"
+  version: "2.1.0"
+  last-verified: "2026-12-07T20:34:42Z"
 ---
 
 # Idea Refine
@@ -20,9 +20,8 @@ Use this skill when:
 - the idea is promising but vague
 - the user is anchored on a solution before the problem is clear
 - several possible directions exist and the user needs help choosing
-- a plan needs stress-testing before implementation
-- the user asks to ideate, refine an idea, sharpen a concept, or stress-test a
-  plan
+- the proposed concept or MVP needs pressure-testing
+- the user asks to ideate, refine an idea, or sharpen a concept
 
 Do not use this skill when:
 
@@ -30,6 +29,10 @@ Do not use this skill when:
 - the task is a mechanical edit, bug fix, rename, or formatting pass
 - the user has already provided a validated concept and wants execution planning
 - there is no live user available to answer clarifying questions
+
+When a user asks to stress-test an implementation plan for sequencing,
+dependencies or verification, select `review-implementation-plan` if available.
+If it is unavailable, identify the plan review still needed.
 
 Use `interview-me` first when the underlying intent is still uncertain or the
 request may be a conventional proxy for a different outcome. Use this skill when
@@ -84,7 +87,7 @@ Use lenses such as:
 - combination: what adjacent idea makes this stronger?
 - expert lens: what would a domain expert find obvious that outsiders miss?
 
-Use `references/frameworks.md` for additional ideation lenses. Select the few that
+Use the [frameworks reference](references/frameworks.md) for additional ideation lenses. Select the few that
 fit the idea; do not run every framework mechanically.
 
 ### 3. Converge on directions
@@ -99,11 +102,11 @@ Evaluate each direction against:
 - feasibility: what is hard technically, operationally, legally, or socially?
 - differentiation: why would someone choose this over the current workaround?
 
-Use `references/refinement-criteria.md` for the fuller rubric when the trade-off is
+Use the [refinement criteria](references/refinement-criteria.md) for the fuller rubric when the trade-off is
 not obvious.
 
-Be honest rather than merely supportive. If a direction is weak, say why with
-specificity and offer a sharper alternative.
+Be honest rather than merely supportive. If a direction is weak, give specific
+reasons and offer a sharper alternative.
 
 ### 4. Audit assumptions
 
@@ -122,7 +125,9 @@ confidence as validation.
 
 ### 5. Produce the one-page brief
 
-Once the user confirms the recommended direction, produce a concise markdown brief:
+Record the selected direction and its basis in the brief. If the user asks for
+a draft before choosing, label the recommendation provisional and include the
+open decision. Produce a concise Markdown brief:
 
 ```md
 # <Idea Name>
@@ -159,21 +164,38 @@ Once the user confirms the recommended direction, produce a concise markdown bri
 The `Not Doing and Why` section is mandatory. It turns focus into explicit
 trade-offs and prevents a good idea from becoming a bloated plan.
 
-Offer to save the brief to `docs/ideas/<idea-name>.md` or another user-chosen
-location. Save only after the user confirms.
+For a requested file, save the brief at the supplied or established location.
+For a conversational request, return it inline. If the user wants a file and
+the destination is unclear, suggest `docs/ideas/<idea-name>.md`.
 
 ## Optional helper
 
-The script at `scripts/idea-refine.sh` creates an idea brief directory and prints
-a JSON status line. It defaults to `docs/ideas/` and accepts an optional directory
-argument. Use it only when the user wants to persist idea briefs in the current
-workspace.
+The optional [idea directory helper](scripts/idea-refine.sh) requires a POSIX shell and Python 3.
+Resolve its absolute path from the installed skill directory, then run
+`sh <skill-directory>/scripts/idea-refine.sh [directory]` from the target workspace.
+Use it only when persisting briefs is already authorized. Without Python 3,
+create the authorized directory with available tools; the refinement workflow
+does not depend on this helper.
+
+Omitted or empty `directory` means `docs/ideas`; relative paths resolve against
+the working directory. Success exits 0 and writes one JSON object on stdout:
+`{"status":"ready","directory":"docs/ideas"}`. The directory field preserves
+the selected path, rather than returning a canonical absolute path. Repeated
+runs retain existing contents. Extra arguments exit 2; filesystem failures exit
+1, with diagnostics on stderr and no success object. Missing Python is a shell
+startup failure. A failed creation may leave parent directories; inspect them
+before cleanup. The helper creates no brief and confirms no product decision.
+
+Compatibility: helper callers now need Python 3 and must pass at most one
+argument. Existing success keys are retained; consumers must parse JSON rather
+than depend on whitespace or literal escaping. Shell-only installations can use
+the manual directory-creation fallback.
 
 ## References
 
-- `references/frameworks.md` lists optional ideation frameworks.
-- `references/refinement-criteria.md` provides a convergence evaluation rubric.
-- `references/examples.md` shows example sessions and one-page briefs.
+- Read the [frameworks reference](references/frameworks.md) when more ideation lenses are needed.
+- Read the [refinement criteria](references/refinement-criteria.md) for difficult convergence trade-offs.
+- Read the [examples](references/examples.md) when calibrating session flow or brief depth.
 
 ## Red flags
 
@@ -184,7 +206,7 @@ workspace.
 - producing a build plan before assumptions are surfaced
 - omitting the `Not Doing and Why` section
 - ignoring existing codebase constraints when refining a project-specific idea
-- saving a brief before the user confirms the final direction and location
+- treating a saved draft as approval of its proposed direction
 
 ## Verification
 

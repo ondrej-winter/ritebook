@@ -2,8 +2,8 @@
 name: write-pytest-tests
 description: Write or refactor Python tests when pytest-native style, focused scenarios, and deterministic setup are needed.
 metadata:
-  version: "1.1.2"
-  last-verified: "2026-09-30T20:31:51+02:00"
+  version: "1.3.0"
+  last-verified: "2026-12-07T20:19:45Z"
 ---
 
 # Write Pytest Tests
@@ -29,7 +29,11 @@ change.
 ### 2. Choose the smallest useful test scope
 
 - Prefer fast, isolated unit tests by default.
-- Use integration tests only for explicit boundaries that touch real I/O.
+- Use integration tests for an explicit boundary between components. An
+  in-process transport client can exercise routing, mapping, and wiring.
+  A stubbed port covers the adapter. A wired use case also checks application
+  behavior. Use real isolated I/O when the claim depends on a driver, protocol,
+  persistence, or other behavior that the in-process check cannot observe.
 - Keep each test deterministic and able to run in any order.
 - Test one behavior per test.
 
@@ -81,6 +85,11 @@ def test_raises_for_negative_quantity():
     with pytest.raises(ValueError, match="quantity must be non-negative"):
         create_order(quantity)
 ```
+
+Prefer the public exception type and stable code or attributes when those are
+the error contract. Use `match` for text the contract actually promises, and
+remember it is a regular expression; escape literal punctuation when needed.
+Do not freeze incidental wording solely because the implementation emits it.
 
 #### Parametrized scenario matrices
 
@@ -181,6 +190,12 @@ Use `monkeypatch` for environment and dependency patching. If the project
 allows pytest plugins, `pytest-mock`'s `mocker` can be used, but it is optional
 rather than core `pytest`.
 
+Patch the name where the consumer looks it up and verify the patch affects the
+executed path. Isolate inherited configuration as well as values set by the
+test, including supported alias/case variants and local `.env` lookup. Use
+temporary paths and scoped fixtures that restore state after failures; a test
+that passes only in a clean developer shell is not isolated.
+
 ### 6. Assert observable outcomes
 
 - Prefer assertions on returned values, raised exceptions, persisted state in a
@@ -203,6 +218,12 @@ rather than core `pytest`.
 - Add regression tests for bugs before or alongside the fix.
 - Keep tests readable and direct; do not duplicate production logic inside
   assertions or helpers.
+- For security boundaries, include denied/cross-tenant cases and verify protected
+  state remains unchanged on rejection where promised. Do not mock away the
+  enforcement being tested.
+- Use synthetic secrets and personal data. Parametrized IDs, assertion diffs,
+  captured logs and tracebacks can expose fixture values; never use live
+  credentials or production records as regression inputs.
 
 ### 9. Avoid pytest anti-patterns
 
@@ -218,9 +239,9 @@ Do not introduce new:
 
 ### 10. Validate and report the tests
 
-Use the project's configured command to run the narrowest affected tests during
-development, then run the broader relevant suite before handoff. Follow the
-`run-python-tests` skill when it is available and applicable.
+Use the test commands documented in the target project's `AGENTS.md` and
+executable task definitions. Run the narrowest affected tests during development,
+then the broader relevant suite before handoff, preserving configured options.
 
 For a new behavior or regression test, confirm that the test fails for the
 expected reason before the implementation change when practical. Do not weaken,

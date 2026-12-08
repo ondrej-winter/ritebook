@@ -2,8 +2,8 @@
 name: run-local-quality-gate
 description: Discover and run the project's local formatting, linting, static analysis, test, and build checks before handoff.
 metadata:
-  version: "1.4.2"
-  last-verified: "2026-09-30T20:31:51+02:00"
+  version: "1.5.1"
+  last-verified: "2026-12-07T20:32:33Z"
 ---
 
 # Run Local Quality Gate
@@ -42,6 +42,13 @@ unless the project documents that step as part of the local gate or the user has
 approved it. If required setup is unavailable or out of scope, report the
 limitation before running dependent checks.
 
+Inspect the commands and invoked hooks before execution, especially in an
+untrusted checkout: tests, build backends and dependency lifecycle scripts run
+project code. Use an isolated disposable environment without production
+credentials or sensitive files for untrusted code. Do not weaken sandbox or
+approval controls to make a gate run; report the unavailable check and continue
+independent safe checks. Sanitize output before sharing diagnostics.
+
 ### 2. Decide the validation sequence
 
 Use a sequence that gives fast feedback and avoids hiding failures. A typical
@@ -64,6 +71,14 @@ Only run auto-fix commands that are established in the project. After auto-fixes
 inspect the resulting changes and ensure they are related to the task. Do not
 run broad cleanup commands when a narrower project-approved command validates the
 touched area.
+
+For a review-only or no-edit request, use the project's check-only forms and
+leave failures unchanged. Inspect aggregate commands for writes or external
+effects before execution; an aggregate name does not override the requested
+scope. If a formatter has only a write mode, run it against a disposable copy
+with the same configuration and compare the result. Report formatting drift
+as a failed check. If the copied environment cannot reproduce the gate, name
+the unavailable check.
 
 Do not use ad hoc flags to bypass the project's configured rules in the final
 validation run.
@@ -91,6 +106,12 @@ run the strongest available subset and state the limitation.
 
 Record the commands that passed, failed, or were skipped. Include enough detail
 for the next maintainer to reproduce the result.
+
+Identify the workspace, tested revision or worktree state, working directory,
+and material prerequisites. Report passed only when all required checks passed;
+an observed failure remains failed, and missing required execution makes the
+gate incomplete. List a strongest-available subset as partial evidence rather
+than implying the full gate passed.
 
 ## Output checklist
 

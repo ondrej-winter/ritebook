@@ -2,8 +2,8 @@
 name: frontend-ui-engineering
 description: Build, review, or refine browser-facing user interfaces so they are accessible, responsive, performant, visually coherent, and aligned with the project design system.
 metadata:
-  version: "1.3.3"
-  last-verified: "2026-10-01T09:34:17+02:00"
+  version: "1.5.0"
+  last-verified: "2026-12-07T20:34:03Z"
 ---
 
 # Frontend UI Engineering
@@ -13,17 +13,19 @@ components, layouts, states, or interaction flows. The goal is a UI that feels
 intentional, accessible, and consistent with the product rather than generic or
 template-driven.
 
-This skill is intentionally frontend-specific. Keep browser, UI, accessibility,
-responsive layout, and interaction guidance, but avoid assuming a particular
-framework, component library, styling system, or state-management tool.
+Keep guidance specific to browser, UI, accessibility, responsive layout, and
+interaction without assuming a framework, component library, styling system, or
+state-management tool.
 
-A completed UI implementation requires repository access plus evidence from a
-real browser runtime, gathered manually or through browser automation, for the
-changed rendering, interaction, responsive, and accessibility behavior. If that
-execution is unavailable, return a UI design or code review only when it is
-independently useful, label it design- or review-only and runtime-unverified, and
-do not apply or report a UI change as complete. If implementation was requested,
-report the workflow as blocked.
+Implement UI changes in the owning source. Verify changed rendering,
+interaction, responsive layout and accessibility in the target browser, using
+manual checks or automation.
+
+If the source is available and edits are authorized, implement the change and
+run the checks available locally. When the target browser is unavailable,
+report the change as implemented with browser verification pending. Name the
+route, interaction and expected visible result so another tester can finish
+the check. For a design or review request, deliver the requested artifact.
 
 ## When to use this skill
 
@@ -93,6 +95,11 @@ Keep components focused where practical:
 Do not split components mechanically. Split when it improves readability,
 testing, reuse, or accessibility.
 
+For reusable components, inspect callers and define required inputs, defaults,
+state ownership, and callback payloads. State whether a callback reports user
+intent or committed state. Preserve existing prop, event, keyboard, and focus
+contracts or migrate affected callers explicitly.
+
 ### 4. Use the design system intentionally
 
 Avoid generic generated aesthetics. Match the product’s established visual
@@ -123,7 +130,8 @@ For interactive UI, confirm:
 - status changes are perceivable when needed
 - modals, menus, popovers, and overlays manage focus intentionally
 
-Use `references/accessibility-checklist.md` for a focused accessibility review.
+Use the [accessibility checklist](references/accessibility-checklist.md)
+for a focused review of interactive UI changes.
 
 ### 6. Handle all user-visible states
 
@@ -140,6 +148,18 @@ Implement the states users can actually encounter:
 
 Empty and error states should tell the user what happened and what they can do
 next.
+
+Render user and remote content through context-aware escaping. Avoid raw HTML
+or scriptable URLs; when rich content is required, use the project's reviewed
+sanitizer and allowed URL schemes. Keep secrets out of client bundles, URLs and
+browser logs. Hidden or disabled controls are presentation only: the server must
+authorize protected reads and mutations. Include malicious-content and denied
+access cases in verification when these boundaries change.
+
+For asynchronous work, define repeated-submit behavior, stale-response handling,
+optimistic rollback, and what happens after navigation or component removal.
+Cancelling a view's wait does not prove a server mutation was cancelled; reconcile
+its outcome before offering a retry that could duplicate the effect.
 
 ### 7. Design responsive behavior
 
@@ -163,7 +183,7 @@ affects rendering, interaction, network behavior, focus, accessibility, or
 visual layout. Otherwise, use the project's available browser testing or manual
 verification workflow and document the limitation.
 
-At minimum, verify:
+Select checks for the behavior and supported states affected by the change:
 
 - the relevant UI renders without unexplained console errors
 - the primary flow works with keyboard and pointer input
@@ -206,9 +226,10 @@ instead of claiming improvement from code inspection alone.
 - component responsibilities are clear
 - semantic structure and keyboard interaction are supported
 - accessibility checklist was considered for interactive changes
-- responsive behavior was checked at representative sizes
-- loading, empty, error, and success states are handled
+- responsive changes identify the viewport sizes checked or still pending
+- applicable loading, empty, error and success states are handled
 - user-facing performance risks were checked and measured when relevant
-- browser runtime verification was run for implemented UI work
-- any design- or review-only result is labeled runtime-unverified; unavailable
-  required browser evidence leaves implementation blocked rather than complete
+- the handoff identifies the implemented change, browser observations and any
+  pending scenarios, with enough detail to repeat each check
+- a design identifies the intended behavior. A review reports findings, evidence
+  gaps or a supported conclusion that the existing flow needs no change

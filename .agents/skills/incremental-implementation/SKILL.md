@@ -2,22 +2,29 @@
 name: incremental-implementation
 description: Guide agents to deliver changes incrementally. Use when implementing a feature or change that touches more than one file, when a task feels too large to land in one step, or before writing a large amount of code at once.
 metadata:
-  version: "2.1.3"
-  last-verified: "2026-10-01T09:34:17+02:00"
+  version: "2.5.0"
+  last-verified: "2026-12-07T20:32:15Z"
 ---
 
 # Incremental Implementation
 
 ## Overview
 
-Build in thin, independently verifiable increments. Prefer complete vertical slices that produce an observable outcome through the relevant path. For behavior-changing slices, apply test-first execution inside the increment: define one behavior, observe the focused test fail, implement the smallest passing change, then verify before expanding. Use contract-first or risk-first increments only when a complete vertical path is not yet the right unit, and label them explicitly. Each increment should leave the system in a working state.
+Build in thin, independently verifiable increments. Prefer complete vertical
+slices that produce an observable outcome through the relevant path. For
+behavior-changing slices, use test-first execution: define one behavior, observe
+the focused test fail, implement the smallest passing change, then verify before
+expanding.
 
-Completing an increment requires access to make its changes and gather its named
-verification evidence. If that execution is unavailable, return a bounded slice
-proposal only when it is independently useful, label it design-only and
-runtime-unverified, and leave the increment incomplete. If the request requires
-implemented work, report the affected increment as blocked. Do not treat a
-proposed slice, skipped command, or unobserved boundary as a completed increment.
+Use contract-first or risk-first increments only when a complete vertical path is
+not yet the right unit, and label them explicitly. Each increment should leave
+the system in a working state.
+
+Track changes made and evidence gathered separately. If a final integration
+environment is unavailable, implement the authorized local slice, run its local
+checks and record the outstanding observation. Keep dependent work open when
+it needs that result. If the change itself cannot be made, identify its missing
+prerequisite and continue independent increments.
 
 ## When to use
 
@@ -59,9 +66,8 @@ For each slice:
    progress note.
 6. **Move to the next slice**: carry forward; do not restart.
 
-For a behavior-preserving refactor, begin from focused passing tests and keep them
-green. For documentation, formatting, static content, or pure configuration changes
-with no behavioral effect, skip the RED step. Define the expected result before
+For documentation, formatting, static content, or pure configuration changes with
+no behavioral effect, skip the RED step. Define the expected result before
 editing and validate it with the relevant parser, schema check, linter, build, dry
 run, or focused review. If behavior changes but no practical automated test can
 verify it, record that limitation before implementation and name the runtime or
@@ -147,7 +153,11 @@ Avoid: Config-driven builder for three small variants
 Prefer: Three clear variants with duplication removed only when the shared concept is proven
 ```
 
-Three similar lines of code is better than a premature abstraction. Implement the naive, obviously-correct version first. Optimize only after correctness is proven with tests.
+Three similar lines of code are better than a premature abstraction. Start with
+the simplest correct version that respects known workload and resource limits.
+Optimize only after correctness checks and a representative baseline identify a
+bottleneck; compare the same workload after the change and retain a suitable
+regression guard. Passing correctness tests alone does not prove performance.
 
 ### Rule 0.5: Scope discipline
 
@@ -198,6 +208,12 @@ else:
 
 This lets you merge small increments to the main branch without exposing incomplete work.
 
+A flag is not an authorization boundary. Before an increment exposes a protected
+read, write or background effect, include the required authentication,
+authorization, input validation and secret handling in that increment. Test
+denied or malformed requests alongside success; do not defer these controls to
+a later hardening slice or rely on a hidden UI to protect an active endpoint.
+
 ### Rule 4: Safe defaults
 
 New code should default to safe, conservative behavior:
@@ -212,10 +228,16 @@ create record with notify defaulting to false:
 
 Each increment should be independently revertible:
 
-- Additive changes (new files, new functions) are easy to revert
+- Check additive changes against supported consumers; new fields, variants, or
+  side effects can break strict or exhaustive callers
 - Modifications to existing code should be minimal and focused
 - Data migrations should have corresponding rollback or recovery plans
-- Avoid deleting something in one commit and replacing it in the same commit — separate them
+- Keep replacements atomic when separating removal and addition would break the
+  contract; use an adapter or staged consumer migration for larger transitions
+
+For contract-first increments, name supported producer/consumer combinations and
+the integration check that proves them. A disabled UI flag does not hide schema,
+startup, or background effects; verify those independently before checkpointing.
 
 ## Working with agents
 
@@ -256,10 +278,14 @@ After each increment, verify:
 - [ ] Linting or static analysis passes when applicable (`<lint_command>`)
 - [ ] The declared outcome or evidence was observed through the relevant boundary
 - [ ] The change is checkpointed with a descriptive message or handoff note
-- [ ] Any unavailable required execution leaves the increment incomplete; a useful
-      proposal is labeled design-only and runtime-unverified, otherwise blocked
+- [ ] Any missing verification names the environment, action and expected result
+      needed to complete the increment
 
-**Note:** Run each verification command after a change that could affect it. After a successful run, don't repeat the same command unless the code has changed since — re-running on unchanged code adds no information.
+Run each verification command after a change that could affect its result.
+Reuse a passing deterministic check while its inputs and environment remain
+the same. When the question concerns timing, intermittent failure or measurement
+spread, take bounded samples of the same revision. Record the workload, stopping
+condition, sample count and observed distribution or failure frequency.
 
 ## Common rationalizations
 
@@ -278,9 +304,8 @@ After each increment, verify:
   shouldn't be user-visible. Add the flag now.
 - "This refactor is small enough to include." Refactors mixed with features make
   both harder to review and debug. Separate them.
-- "Let me run the build command again just to be sure." After a successful run,
-  repeating the same command adds nothing unless the code has changed since. Run
-  it again after subsequent edits, not as reassurance.
+- "Let me run the build command again just to be sure." Identify what new
+  evidence another run would provide.
 
 ## Red flags
 
@@ -296,7 +321,7 @@ After each increment, verify:
 - Building abstractions before the third use case demands it
 - Touching files outside the task scope "while I'm here"
 - Creating new utility files for one-time operations
-- Running the same build/test command twice in a row without any intervening code change
+- Repeating a passing check without a changed input or a sampling question
 
 ## Verification
 
@@ -310,4 +335,5 @@ After completing all increments for a task:
 - [ ] The build is clean when the project has an applicable build step
 - [ ] The feature works end-to-end as specified
 - [ ] The final handoff clearly explains validation evidence and any uncommitted or uncheckpointed changes
-- [ ] No design-only or runtime-unverified increment is reported as implemented or complete
+- [ ] The handoff distinguishes proposals, applied changes awaiting verification,
+      and increments with observed acceptance evidence

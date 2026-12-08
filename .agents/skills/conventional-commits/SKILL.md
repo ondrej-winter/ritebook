@@ -2,19 +2,29 @@
 name: conventional-commits
 description: Write, review, and validate Conventional Commits v1.0.0 messages with correct type, scope, description, body, footer, and breaking-change syntax.
 metadata:
-  version: "1.1.2"
-  last-verified: "2026-09-30T20:31:51+02:00"
+  version: "1.1.5"
+  last-verified: "2026-12-07T20:17:18Z"
 ---
 
 # Conventional Commits
 
 Use this skill when writing, reviewing, or correcting commit messages that should
-follow the Conventional Commits v1.0.0 specification. The goal is to make commit
+follow the [Conventional Commits v1.0.0 specification](https://www.conventionalcommits.org/en/v1.0.0/). The goal is to make commit
 history machine-readable while keeping messages useful to humans.
 
 This skill focuses on commit message syntax and meaning. Use it with the
 project's existing version-control workflow, release process, and validation
 requirements.
+
+Establish the input before drafting: a supplied message, an explicit change
+summary, or the requested diff scope. For a staged-message request, inspect the
+staged diff and keep unstaged changes out of the message. If evidence is missing,
+request it or label the draft provisional rather than inventing behavior.
+
+Return a ready-to-copy message for drafting tasks, or syntax/meaning findings
+and a corrected message for review tasks. Writing a message does not create a
+commit. Treat release-version implications as conditional on the project's
+actual release tooling and configuration.
 
 ## When to use this skill
 
@@ -163,14 +173,14 @@ feat(config): load environment variables before files
 BREAKING CHANGE: environment variables now take precedence over config files.
 ```
 
-The breaking-change footer token must be uppercase `BREAKING CHANGE` followed by
-a colon, a space, and a description. `BREAKING-CHANGE` is synonymous with
-`BREAKING CHANGE` when used as a footer token.
+Both uppercase footer tokens, `BREAKING CHANGE` and `BREAKING-CHANGE`, carry
+the same meaning. Follow either token with a colon, a space, and a description.
 
 ### 7. Review case and parser expectations
 
-Conventional Commits units of information are not case-sensitive for
-implementors, except that `BREAKING CHANGE` must be uppercase.
+Conventional Commits units of information are case-insensitive for implementors
+except for the breaking-change footer token, which must be uppercase in either
+spelling.
 
 For consistency in human-authored messages, prefer lowercase types and scopes,
 and write `BREAKING CHANGE` exactly uppercase.
@@ -223,6 +233,6 @@ BREAKING CHANGE: unscoped tokens are rejected by authenticated endpoints.
 - body, when present, starts after one blank line
 - footers, when present, start after one blank line and use valid trailer syntax
 - footer tokens use hyphens instead of whitespace, except `BREAKING CHANGE`
-- breaking changes are marked with `!` or a `BREAKING CHANGE:` footer
-- `BREAKING CHANGE` is uppercase when used
+- breaking changes use `!` in the prefix or an uppercase `BREAKING CHANGE:` or
+  `BREAKING-CHANGE:` footer with a description
 - message follows any stricter project-specific type, scope, or release rules

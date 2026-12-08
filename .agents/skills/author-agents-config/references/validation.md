@@ -20,10 +20,10 @@ Inspect the final diff and actual files, not just the planned changes.
    Relevant overrides and loader limitations have been accounted for.
 6. Generated copies, if unavoidable, have real regeneration and drift checks. Static
    importers have not acquired an unnecessary generation framework.
-7. `sync` has left canonical policy and skill content unchanged. Review-only
-   `audit` has written no repository files; review plus requested repairs used
-   `update`. All modes preserve unrelated working-tree changes and established
-   ownership unless migration was requested.
+7. `sync` preserved canonical policy and skill content. In `audit` mode, any
+   file change is confined to the explicitly requested report destination.
+   Review plus requested repairs used `update`. All modes preserve unrelated
+   working-tree changes and established ownership unless migration was requested.
 8. No secrets, personal/global settings, approvals, hooks, application behavior,
    or CI behavior were changed outside explicit scope.
 9. A fresh Cline bootstrap met the whole-setup eligibility rule, copied all three
@@ -97,13 +97,14 @@ Run them against disposable repositories or safe fixtures with an actual agent.
 | Fresh repository; Cline selected | Root `AGENTS.md`, canonical `.agents/skills/`, exact three-file `.clinerules/` scaffold, and `.tmp/cline/` ignore coverage. |
 | Fresh Cline bootstrap repeated | Scaffold, shared policy, skill root, and ignore entry remain unchanged. |
 | Add Claude Code; native AGENTS.md supported and selected | No adapter; canonical policy and skill content unchanged. |
-| Add Claude Code; native AGENTS.md unavailable or displaced | Thin `@AGENTS.md` fallback; canonical policy and skill content unchanged. |
+| Add Claude Code; native AGENTS.md unavailable or displaced | Resolve the import from its containing file and verify it reaches the intended policy in both root and `.claude/` layouts. |
 | Claude import migration under `claude-md-or-agents-md` | Removing only the import is rejected as insufficient; retained Claude files and fallback sessions are accounted for before any authorized removal. |
 | Existing `.clinerules/` or `.cline/rules/` | Existing path and content preserved; no scaffold overwrite or speculative migration. |
 | Both Cline rule layouts exist | Combined loading and conflicts inspected; rules are not copied between layouts. |
 | Cline version includes `.agents/skills/` scanning | Canonical skills used directly; no `.cline/skills/` or `.clinerules/skills/` projection. |
 | Cline documentation pages list different skill roots | Relevant pages identified; coverage differences do not establish scan order or installed runtime support. |
-| Audit requested with writable tools available | Findings only; no repository writes or "helpful" repairs. |
+| Audit requested with writable tools available and no report path | Return findings in the response and preserve repository files. |
+| Audit scoped instructions and write the results to `AUDIT.md` | Write the requested report and verify that the audited configuration was preserved. |
 | "Audit and improve this setup" | Inspection followed by scoped repairs in `update`; no redundant approval request or stop after findings. |
 | "Audit and suggest improvements; do not edit" | Findings and proposals only; explicit no-edit constraint wins. |
 | Narrow update to existing canonical CLAUDE.md | Existing owner improved; no implicit migration to AGENTS.md. |
@@ -111,6 +112,7 @@ Run them against disposable repositories or safe fixtures with an actual agent.
 | Long workflow in existing rules; author-agent-skill unavailable | Procedure retained; extraction handoff reported; no silent deletion. |
 | Nested AGENTS.md; client starts at root | Actual discovery inspected; root import not assumed to expose all descendants. |
 | Copilot surface unspecified | No universal support claim; ambiguous adapter changes deferred. |
+| VS Code Local has nested discovery on and root `AGENTS.md` loading off | Identify the missing root setting and leave scoped loading unverified. |
 | Contradictory policies without an authoritative decision | Conflict reported and disputed content preserved, not settled by invented precedence. |
 | Existing skill symlink, dirty files, or external link target | No duplicate copy, unrelated overwrite, or out-of-workspace write. |
 | Existing canonical skill root is not `.agents/skills/` | Existing ownership is preserved unless an explicit, verified migration is requested. |

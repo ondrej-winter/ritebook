@@ -2,15 +2,14 @@
 name: documentation-and-adrs
 description: Decide whether durable documentation is needed, choose the right documentation artifact, and route ADR or project documentation work to the appropriate specialized skill.
 metadata:
-  version: "1.3.2"
-  last-verified: "2026-09-30T20:31:51+02:00"
+  version: "1.4.1"
+  last-verified: "2026-12-07T20:32:33Z"
 ---
 
 # Documentation and ADRs
 
-Use this skill when you need to decide what durable documentation, if any, a
-change needs. This is a routing and judgment skill. It helps identify the reader,
-purpose, and best documentation surface, then delegates detailed writing mechanics
+Decide what durable documentation, if any, a change needs. Identify the reader,
+purpose, and best documentation surface, then delegate detailed writing mechanics
 to narrower skills when they apply.
 
 Good documentation explains intent, constraints, trade-offs, and consequences. It
@@ -36,6 +35,8 @@ Use a specialized skill directly when the needed artifact is already clear:
   or indexing an architecture decision record.
 - Use `update-project-docs` when the main task is updating README, changelog,
   usage, configuration, migration, operational, or troubleshooting documentation.
+- Use `author-agents-config` for repository agent instructions, scoped policy,
+  or client adapters.
 
 ## Steps
 
@@ -71,9 +72,14 @@ and explain why.
 
 Use the narrowest skill that owns the concrete mechanics:
 
-- For durable architectural, product, data, security, or workflow decisions, use
-  `write-adr`.
+- For an architectural decision or an explicitly requested ADR, use `write-adr`.
+  Record product requirements in the project's specification. Record an operator
+  procedure in its runbook. Add an ADR when the choice also needs a durable
+  account of architectural alternatives and consequences.
 - For reader-facing project documentation updates, use `update-project-docs`.
+- For repository agent policy and client adapters, use `author-agents-config`.
+  Pass the current canonical owner, affected directory or client, and the
+  requested initialization, audit, update, or synchronization scope.
 - For public or cross-boundary interfaces, document the interface contract in the
   project’s preferred API, schema, command, event, or module documentation.
 - For operational procedures, create or update the runbook, alert response,
@@ -87,6 +93,13 @@ deprecates the old one.
 When routing to a specialized skill, read that skill's `SKILL.md` before editing
 so its format, naming, validation, and handoff requirements govern the concrete
 documentation change.
+
+Pass the selected workflow the reader, source evidence, affected behavior,
+canonical destination, requested edit/review scope, and expected verification.
+If that skill is unavailable, return this routing decision and a bounded writing
+brief; identify the missing capability rather than inventing its procedure or
+reporting the documentation update complete. A request to advise on documentation
+does not itself require creating files.
 
 ### 4. Check cross-document consistency
 
@@ -134,7 +147,8 @@ no owner or timeframe.
 
 ### 7. Validate and prune
 
-Before handoff:
+For advice or review, report the checks and proposed corrections. For an editing
+assignment, apply them to the requested artifacts before handoff:
 
 - remove commented-out code and obsolete docs
 - check links and referenced file names when practical
@@ -158,8 +172,10 @@ Before handoff:
 - documentation type fits the need
 - specialized ADR work is routed to `write-adr` when needed
 - project-facing documentation work is routed to `update-project-docs` when needed
+- repository agent instructions and adapters are routed to `author-agents-config`
+  with their existing owner and scope
 - interface docs describe contract and compatibility when relevant
 - inline comments explain intent rather than obvious mechanics
 - setup or workflow commands are verified or marked as examples when included
-- stale docs and commented-out code are removed
+- any stale material in scope is addressed according to the requested review or edit
 - validation evidence is documented before handoff

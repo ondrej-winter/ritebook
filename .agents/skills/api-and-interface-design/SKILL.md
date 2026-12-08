@@ -2,27 +2,32 @@
 name: api-and-interface-design
 description: Design or review stable APIs and interfaces that are explicit, compatible, and hard to misuse. Use when creating or changing HTTP, event, library, module, CLI, component, schema, configuration, plugin, or other durable integration contracts.
 metadata:
-  version: "1.3.3"
-  last-verified: "2026-10-15T10:44:21Z"
+  version: "1.5.0"
+  last-verified: "2026-12-07T20:30:21Z"
 ---
 
 # API and Interface Design
 
-Use this skill for a boundary that another caller, component, service, team, user,
-or automated process depends on. The goal is a contract that consumers can
-understand, providers can verify, and maintainers can evolve without accidental
-breakage.
+Use this skill for a boundary another caller relies on. Trace a consumer task
+through its normal entry point, including what the caller does when it fails.
+A private helper refactor belongs here only if it changes a durable contract.
 
-The expected output is a contract proposal or change review that identifies the
-boundary and consumers, defines observable behavior, classifies compatibility,
-records unresolved decisions, and names consumer-facing verification.
+Match the work to the request.
 
-Do not use this skill to standardize private helper shapes with no durable
-consumer or independently observable behavior.
+- **Review or audit.** Inspect the existing contract or proposed diff. Report
+  each material finding with its location, caller-visible consequence, evidence,
+  and a correction or check. If the evidence supports no finding, identify what
+  you reviewed. Keep a review-only task read-only.
+- **Design.** Propose the contract in the project's usual format. Mark open
+  decisions and give concrete examples and checks for the intended consumers.
+- **Implement or improve.** If the provider violates an existing promise, repair
+  the behavior at its source. If the contract changes, update its authoritative
+  definition and provider, adapt affected in-scope callers, and regenerate
+  affected artifacts through the project's workflow. Exercise the result through
+  a consumer entry point.
 
 ## Design rules
 
-- Start from consumer tasks and failure recovery, not provider internals.
 - Treat observable behavior as a compatibility surface, including defaults,
   errors, ordering, side effects, and documented timing or limits.
 - Follow the boundary's established domain language and local conventions before
@@ -34,12 +39,16 @@ consumer or independently observable behavior.
 
 ## Steps
 
+For an audit, use the steps as questions about the existing contract. For a
+narrow change, follow the affected behavior and the callers that depend on it.
+
 ### 1. Inspect the existing boundary before designing
 
-Read the request and the smallest relevant set of current contracts, schemas,
-code, tests, examples, generated clients, call sites, documentation, and runtime
-evidence. Determine which artifact is authoritative and whether any file is
-generated or synchronized from another source.
+Identify the authoritative artifact and its generated or synchronized copies.
+For an existing interface, compare the behavior under review with what supported
+callers received in the released schema, types, help, or documentation. Trace
+actual usage in call sites, scripts, fixtures, or runtime evidence. Record any
+external consumers you cannot inspect and the guarantees they were given.
 
 Separate what you find into:
 
@@ -49,9 +58,9 @@ Separate what you find into:
 - **Proposed:** a design choice not yet established.
 - **Unknown:** a fact or consumer expectation that still needs evidence.
 
-Existing implementation proves current behavior, not that the behavior is
-intentional or desirable. If an unknown changes compatibility, security,
-correctness, or consumer work, surface it instead of guessing.
+For each material observation, identify the code inspected, fixture executed,
+or deployed behavior observed. If a gap changes compatibility, security,
+correctness, or consumer work, name the evidence needed to resolve it.
 
 ### 2. Write a boundary brief
 
@@ -67,9 +76,9 @@ Current source of truth: <schema, type, help text, docs, tests, or implementatio
 Constraints: <latency, scale, availability, ordering, retries, rate limits, or none>
 ```
 
-Name the consumer tasks and recovery paths the interface must support. Keep the
-boundary cohesive; split unrelated responsibilities rather than creating a
-single convenience interface.
+Use the brief to capture decisions missing from the existing artifacts. Keep
+unrelated consumer tasks in separate operations where they have distinct
+responsibilities.
 
 ### 3. Define the smallest complete contract
 
@@ -77,7 +86,8 @@ Use the project's established contract format, such as a type definition,
 OpenAPI document, schema, protocol definition, command help text, component API,
 ADR, README section, or executable fixture.
 
-For each operation, message, command, or interaction, define:
+For each interaction, specify the behavior a caller needs to rely on. Use the
+relevant items below.
 
 - intent and preconditions
 - required, optional, nullable, and mutually exclusive inputs
@@ -100,12 +110,11 @@ Compatibility: <what consumers may ignore or must handle>
 Examples: <success and representative failure>
 ```
 
-Keep creation input, update input, returned output, and internal representation
-separate when they have different ownership or constraints. Do not let callers
-assign or overwrite provider-owned identifiers, timestamps, audit fields, or
-computed values. Callers may still need to return existing resource identifiers
-or opaque version tokens for targeting or concurrency checks; document these
-inputs explicitly.
+Separate creation input, update input, returned output, and internal representation
+when their ownership or constraints differ. Prevent callers from assigning or
+overwriting provider-owned identifiers, timestamps, audit fields, or computed
+values. Document any existing resource identifiers or opaque version tokens that
+callers return for targeting or concurrency checks.
 
 ### 4. Make the contract predictable and hard to misuse
 
@@ -125,6 +134,12 @@ Prefer designs that encode valid choices directly:
 
 Do not make consumers reconstruct domain meaning from message text or several
 weakly related fields.
+
+Validation establishes input shape, not permission. For protected operations,
+define authorization for the actor, action, resource and tenant at execution
+time, including individual items in batches. Scope caches, cursors and
+idempotency records so replay or reuse cannot reveal another actor's data or
+bypass a changed permission. Include denied and cross-tenant consumer tests.
 
 ### 5. Define failures, retries, and side effects together
 
@@ -150,11 +165,24 @@ If callers can retry a state-changing operation, define idempotency, deduplicati
 or conflict behavior. A timeout or lost response does not prove that the provider
 made no change.
 
+Distinguish cancelling the caller's wait from cancelling provider work. State
+whether cancellation is advisory, how callers learn the final outcome, and how
+they reconcile an unknown outcome before retrying. Do not promise rollback merely
+because a deadline expired or a cancellation request was accepted.
+
 ### 6. Specify collections, updates, and concurrency
 
-For list, search, stream, or batch operations, define limits, pagination or
-streaming, filtering, sorting, empty results, stable ordering, page-token rules,
-and consistency when data changes during iteration.
+For list or search operations, define limits, empty results, ordering, and
+supported filters. For paginated results, specify page-token rules and what
+happens when data changes between pages. For a stream, explain how callers
+observe completion or failure after partial delivery and how they resume if
+the contract supports it.
+
+For a batch, distinguish rejection of the whole request from individual item
+outcomes. State whether the operation is atomic and how callers match results
+to inputs. If some items can commit before a failure, specify how to identify
+completed, failed, and uncertain items. Explain which items can be retried
+safely and how callers reconcile a lost response.
 
 For updates, define:
 
@@ -170,8 +198,10 @@ implementation and verification can support it.
 
 ### 7. Assess compatibility from each consumer's perspective
 
-Compare current and proposed observable behavior. Use a table when more than one
-surface or consumer is affected:
+Compare the promises made to supported consumers and the behavior they rely
+on. For a first contract with no predecessor, record that fact and check the
+proposed behavior against intended use. For a change, classify each affected
+surface and consumer. Use a table when their outcomes differ.
 
 ```md
 | Surface | Current | Proposed | Affected consumers | Classification | Evidence or mitigation |
@@ -181,10 +211,21 @@ surface or consumer is affected:
 
 Use these classifications:
 
-- **Compatible:** known supported consumers continue to work without changes.
+- **Compatible:** the change preserves the guarantees and caller behavior for
+  the supported combination being assessed without requiring consumer changes.
 - **Conditional:** safe only when a stated consumer behavior or capability holds.
-- **Breaking:** a supported consumer must change or observable semantics regress.
-- **Unknown:** evidence is insufficient; do not market the change as compatible.
+- **Breaking:** the change violates a guarantee still in force, requires a
+  supported consumer to change, or disrupts behavior a supported caller relies
+  on. External usage can be unknown even when the violation is clear.
+- **Unknown:** evidence is insufficient to classify the affected path. Name the
+  missing guarantee, consumer, or check.
+
+For independently deployed peers, check the combinations the support policy,
+rollout, or rollback permits. An old caller using a new provider and a new caller
+using an old provider may have different outcomes. For data that outlives a
+release, include historical records and any older writer still allowed to save
+newer data. Verify that a read, edit, and write preserves the values callers
+expect to retain.
 
 Check names, types, meanings, units, requiredness, defaults, validation, errors,
 ordering, side effects, idempotency, authorization, limits, and promised timing.
@@ -195,12 +236,14 @@ parse human-readable CLI output.
 Prefer additive evolution only when the consumer contract permits it. Do not use
 versioning as the first response to an unclear design, or maintain parallel
 versions without support windows and removal criteria. When a breaking change is
-necessary, use `deprecation-and-migration` if available to plan migration and
-removal.
+necessary, identify the affected callers, their path to the replacement, the
+support window, and a check that shows each caller has migrated. Use
+`deprecation-and-migration` when the request includes planning or carrying out
+that transition and the skill is available.
 
 ### 8. Check concerns specific to the boundary kind
 
-Read only the relevant section of `references/boundary-checklist.md` for HTTP or
+Read only the relevant section of the [boundary checklist](references/boundary-checklist.md) for HTTP or
 RPC, messages and events, libraries and plugins, CLI, UI components, or schemas
 and configuration. Local project and protocol conventions take precedence over
 generic examples.
@@ -218,21 +261,24 @@ Use the narrowest checks that prove the promised contract:
 - generated-client or downstream build checks when the contract drives them
 - documentation review against the implemented surface
 
-Test observable behavior rather than private implementation structure. If this is
-a design-only task, provide a concrete verification plan and identify evidence
-that cannot yet exist.
+Give each check a consumer entry point, input or action, and expected observable
+result. For an implemented change, record which consumer versions or fixtures
+you exercised and what happened. When a client or runtime is unavailable, name
+the gap and the check that would resolve it. For a proposal, label checks as
+planned.
 
 ### 10. Hand off the contract and decisions
 
-Return or update the canonical contract artifact and summarize:
+Identify the artifact reviewed, proposed, or changed. Use the applicable fields
+below for the handoff.
 
 ```md
 Boundary: <name>
 Contract artifact: <path or proposed format>
-Compatibility: <compatible, conditional, breaking, or unknown>
+Compatibility: <per-consumer classifications, or no predecessor for a new contract>
 Key decisions: <settled semantics and rationale>
 Unresolved: <question, impact, owner or evidence needed>
-Verification: <checks passed or planned>
+Verification: <observed results, planned checks, or unavailable evidence>
 Migration: <none, or link/next step>
 ```
 
@@ -259,7 +305,8 @@ what is assumed, and what blocks implementation or release.
 - [ ] Inputs, outputs, ownership, effects, errors, and recovery are documented.
 - [ ] Names, defaults, nullability, units, identifiers, and unknown-value behavior are clear.
 - [ ] Collections, updates, concurrency, retries, and idempotency are covered when relevant.
-- [ ] Compatibility is classified per affected consumer with evidence or mitigation.
+- [ ] For an existing contract, the evidence covers each affected consumer and
+      supported version combination, or the handoff identifies the gap.
 - [ ] Breaking changes have a migration path rather than only a new version label.
 - [ ] Consumer-facing tests, examples, schemas, or a concrete verification plan cover the contract.
 - [ ] The handoff records unresolved decisions and does not overstate certainty.

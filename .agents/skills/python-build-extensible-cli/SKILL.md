@@ -2,8 +2,8 @@
 name: python-build-extensible-cli
 description: Build or refactor an extensible product CLI for a Python hexagonal vertical-slice project, with a feature-neutral shell, feature-owned command contributions, bootstrap-owned composition, stable exit semantics, and tests. Use when multiple feature slices need to contribute commands without leaking parser or process concerns into application or domain code.
 metadata:
-  version: "1.1.2"
-  last-verified: "2026-09-30T20:31:51+02:00"
+  version: "1.4.0"
+  last-verified: "2026-12-08T19:51:14Z"
 ---
 
 # Build an Extensible Python CLI
@@ -17,7 +17,7 @@ Use this skill when a project needs a shared command surface, not when a single
 small script can remain a simple one-feature inbound adapter.
 
 For deeper implementation details and examples, see
-`references/product-cli-shell-pattern.md`.
+[product cli shell pattern](references/product-cli-shell-pattern.md).
 
 ## When to use this skill
 
@@ -54,6 +54,12 @@ contracts such as `Command`, `CommandRegistry`, `CommandContext`, `UsageError`,
 and the shell runner, but keep parser construction, registry implementations,
 namespace splitting, and runtime invocation types private to the shell package.
 
+Registrars, configurers, decoders and runners execute trusted application code;
+namespace isolation is not a plugin sandbox. Do not load modules or callbacks
+from user-controlled paths or names without a separate approved plugin trust
+design. CLI flags and frozen values do not establish identity or permission:
+protected commands still require application authorization.
+
 ## Steps
 
 ### 1. Confirm the CLI boundary
@@ -81,8 +87,9 @@ Before editing, inspect:
 - logging, configuration, and stream-handling conventions
 - architecture enforcement such as import-linter or boundary tests
 
-If an application inbound port does not exist for the use case, define it first
-with `python-add-port` or implement the whole slice with `add-hexagonal-feature`.
+Reuse the use case's existing callable boundary. If the command needs a new
+application port, define it with `python-add-port` and wire its implementation
+into the command through the composition root.
 
 ### 3. Decide where the extension contract belongs
 
@@ -100,6 +107,12 @@ adapters import a product CLI adapter package, keep the allowed surface tiny and
 consider an ADR with `write-adr`. Feature packages must not import shell parser,
 registry, runtime, or bootstrap implementation modules merely for convenience.
 
+When extending a `bootstrap-python-app` scaffold, migrate its two relevant
+Import Linter contracts with the code. Permit the concrete registrar to import
+only the public command contract, and the original nested launcher to call
+only the bootstrap entry point. Keep the remaining feature and generic shell
+restrictions in force. See the [migration example](references/product-cli-shell-pattern.md#upgrading-the-starter-cli).
+
 The contract should usually include:
 
 - a `Command` value with name, summary, optional description, parser configurer,
@@ -113,10 +126,15 @@ The contract should usually include:
 
 Keep the shell independent of feature slices and bootstrap composition.
 
+The shell must:
+
+- expose a root `--version` option that prints the installed distribution version
+  to stdout, exits successfully, and does not require a subcommand
+- source `--version` from canonical package metadata rather than duplicating a
+  version literal in CLI code
+
 The shell should:
 
-- **Must** expose a root `--version` option that prints the installed distribution version to stdout, exits successfully, and does not require a subcommand
-- **Must** source `--version` from canonical package metadata rather than duplicating a version literal in CLI code
 - build the root parser and add global options once
 - create subparsers and pass a registry to feature registrars
 - validate command names, help text, duplicate registrations, and reserved parser
@@ -183,10 +201,22 @@ Bootstrap should:
 - translate registration/configuration failures at the process boundary into a
   clear stderr diagnostic and documented exit code
 
+Keep credentials out of argv, help, parser errors and verbose dumps; use the
+project's secret store or protected input mechanism. Sanitize diagnostics and
+untrusted terminal output, including control sequences where relevant, without
+changing promised machine-readable output. Unexpected errors must follow the
+project's disclosure policy rather than automatically dumping sensitive locals.
+
 Expose the command through the project's normal script entrypoint, for example a
 `[project.scripts]` entry in `pyproject.toml`. When the package supports
 `python -m <app_name>`, make its `__main__.py` delegate to the same bootstrap
 `main()` function rather than duplicate CLI composition.
+
+Retain every established launcher, including the scaffold's
+`python -m <app_name>.adapters.inbound.cli`. Preserve its silent successful bare
+invocation. Parse help, version, and usage errors before loading settings or
+constructing services. A deliberate public behavior change needs an agreed
+migration and updated process-level tests.
 
 ### 7. Test from the right boundaries
 
@@ -224,18 +254,10 @@ surface, a dependency-rule exception, or a new public command contract.
 
 ### 9. Validate before handoff
 
-Run focused checks first, then the project quality gate when available.
-
-Useful checks include:
-
-- targeted CLI unit and integration tests
-- architecture/import-boundary checks
-- `uv run ruff format .`
-- `uv run ruff check .`
-- `uv run ty check .`
-- `uv run pytest`
-
-When available, use `run-python-quality-gate` for the full validation pass.
+Run targeted CLI unit and integration tests plus architecture/import-boundary
+checks first. Then run the quality gate required by the target project's
+`AGENTS.md` and executable task definitions. Use its configured formatting,
+lint, type, and test commands; report any unavailable checks and their limits.
 
 ## Review checklist
 

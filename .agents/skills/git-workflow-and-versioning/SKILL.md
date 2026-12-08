@@ -2,8 +2,8 @@
 name: git-workflow-and-versioning
 description: Use version control intentionally with small changes, clear branches, atomic commits, safe history operations, useful summaries, and validation before merge or handoff.
 metadata:
-  version: "1.3.2"
-  last-verified: "2026-09-30T20:31:51+02:00"
+  version: "1.3.5"
+  last-verified: "2026-12-07T20:32:14Z"
 ---
 
 # Git Workflow and Versioning
@@ -33,8 +33,9 @@ Use this skill when:
 - Commit only after relevant validation passes.
 - Treat commit messages as durable documentation.
 - Avoid destructive history operations unless explicitly requested and scoped.
-- Do not create commits, tags, branches, or pushes unless the user requested them
-  or the project workflow clearly requires them.
+- Create commits, tags, branches, or pushes only within existing user
+  authorization. When the user requests a project workflow, its required Git
+  steps apply within that scope. A local handoff or a message draft ends locally.
 - Prefer clear recovery points over large uncommitted work.
 
 ## Steps
@@ -90,8 +91,9 @@ branches that diverge for weeks.
 
 ### 4. Commit atomic increments
 
-Create commits that are self-contained and meaningful. A reviewer should be able
-to understand and, if needed, revert one commit without unraveling unrelated work.
+When a commit is authorized, make it self-contained and meaningful. A reviewer
+should be able to understand and, if needed, revert one commit without
+unraveling unrelated work.
 
 Before each commit:
 
@@ -99,6 +101,11 @@ Before each commit:
 git --no-pager diff --staged
 <relevant_validation_command>
 ```
+
+If a file is partially staged, tests in the working tree may exercise lines the
+commit will omit. Inspect both diffs. When those lines affect the result, run
+the check against a disposable copy of the staged snapshot or report which
+snapshot you tested. Preserve the user's staging while doing so.
 
 Do not commit secrets, local environment files, build artifacts, or unrelated
 temporary files.
@@ -174,6 +181,11 @@ Risks or follow-ups:
 
 Call out assumptions, skipped validation, and potential follow-up work rather than
 silently expanding scope.
+
+Report the final repository/branch and distinguish unstaged, staged, committed,
+and pushed work. Name created commit IDs when applicable. A local commit does
+not establish publication or remote CI success; report remote state only when
+observed. Preserve that distinction when handing work to another agent.
 
 ## Parallel work and worktrees
 

@@ -2,8 +2,8 @@
 name: python-add-adapter
 description: Add an inbound or outbound adapter to the owning vertical slice in a Python hexagonal project while keeping business logic in the application layer.
 metadata:
-  version: "1.0.3"
-  last-verified: "2026-09-30T20:31:51+02:00"
+  version: "1.2.3"
+  last-verified: "2026-12-08T19:51:14Z"
 ---
 
 # Add an Adapter
@@ -36,10 +36,21 @@ Use this skill when you need to:
 If the port does not exist yet, use `python-add-port` before implementing the
 adapter.
 
+Inspect repository instructions, working-tree changes, the actual package root,
+and neighboring adapters before creating files; adapt the example paths to the
+project. Confirm prerequisites and any required specialist skill are available.
+If a port, chosen library, or required capability is missing, report that
+dependency and continue independent inspection or design. Label an unwired or
+untested adapter as incomplete rather than claiming working integration.
+
 ## Steps
 
-Choose the inbound or outbound adapter path below based on the direction of the
-boundary being implemented.
+Choose the inbound or outbound path to match the boundary's direction.
+
+Inspect the port, its callers, existing implementations, and contract tests first.
+Record validation, defaults, omission/null handling, result ownership, and stable
+failure categories. Preserve promised ordering, atomicity, concurrency, and
+retry behavior; do not infer semantic conformance merely from matching methods.
 
 ## Inbound adapter
 
@@ -66,10 +77,14 @@ __all__ = ["router"]
 ### 2. Implement
 
 - Accept external input and map it to an application command or query DTO.
+- Validate external shape, size and encoding before mapping; establish identity
+  with the transport's authentication mechanism. Do not trust caller-supplied
+  roles or tenant IDs as authority; application policy must authorize the use case.
 - Call the application through its inbound port contract.
-- Map the result or exception back to the external format.
-- Map domain or application exceptions to adapter-level error responses when
-  they are part of the caller-visible boundary.
+- Map results and exceptions to the external format, including adapter-level error
+  responses for domain or application exceptions in the caller-visible boundary.
+- Keep credentials, private data and infrastructure diagnostics out of public
+  responses and logs; use the project's safe error categories.
 - Import domain types directly only when the port contract or exception mapping
   requires them; otherwise prefer application DTOs.
 - Do not call domain services, repositories, or outbound adapters directly from
@@ -122,6 +137,15 @@ __all__ = ["<AdapterName>"]
   configuration inside the adapter package.
 - Update dependency injection, bootstrap, or composition-root wiring when the
   new adapter becomes part of the runtime path.
+- Define who creates and closes clients, sessions, streams, and transactions,
+  including cleanup after failure or cancellation. Match synchronous/asynchronous
+  behavior to the port; do not block an async caller with hidden synchronous I/O.
+- Bound technical timeouts and retries according to the port contract. A lost
+  response may follow a committed write; reconcile unknown outcomes or use the
+  established idempotency mechanism before replaying effects.
+- Keep data separate from SQL, subprocess, path and template syntax using the
+  appropriate safe APIs. Constrain caller-selected network destinations and
+  redirects; preserve tenant scope and use least-privilege credentials.
 
 ### 3. Test
 
@@ -134,18 +158,16 @@ adapter behavior depends on actual driver, network, or persistence integration.
 
 ## Validation
 
-Run the narrowest tests that cover the adapter first, then the repository's
-normal quality gate when available.
+Run the narrowest unit or integration tests that cover the changed adapter,
+including mapping and error translation. Then run the quality gate required by
+the target project's `AGENTS.md` and executable task definitions. Use its
+configured lint, type, architecture, and test commands; report any unavailable
+checks and their limits.
 
-Useful checks often include:
-
-- adapter unit or integration tests for the changed adapter path
-- `uv run ruff check .`
-- `uv run mypy .`
-- `uv run pytest`
-
-When available, use `run-python-quality-gate` for the full Python validation pass
-before handoff.
+Include malformed and oversized input, missing/forged identity, denied resource
+access and redacted failure output where relevant. Pair adapter tests with the
+real use-case enforcement path for authorization claims; a stubbed port cannot
+prove the application denies access. Use isolated test services for effects.
 
 ## Related skills
 
@@ -153,5 +175,3 @@ before handoff.
   yet.
 - Use `python-add-env-settings-adapter` for the dedicated environment settings
   adapter workflow.
-- Use `add-hexagonal-feature` when the change is a complete feature slice that
-  spans domain, application, adapters, and tests.

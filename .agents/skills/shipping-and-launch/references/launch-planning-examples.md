@@ -41,9 +41,12 @@ advance, hold, or execute the recovery strategy at each stage:
 | Product or workflow outcome | `<advance_outcome_condition>`  | `<hold_outcome_condition>`  | `<recover_outcome_condition>`   |
 | Data or security signal     | `<advance_safety_condition>`   | `<hold_safety_condition>`   | `<recover_safety_condition>`    |
 
-Execute the recovery strategy when any defined recovery condition is met. Include
-immediate triggers for unacceptable data-integrity or security impact even when
-traffic is too low for statistical thresholds.
+Execute recovery when any recovery condition is met, even if other signals
+support expansion. A confirmed data-integrity failure triggers recovery at
+any traffic volume. Otherwise hold while a hold condition applies or the
+evidence is incomplete, such as a healthy canary with too few observations.
+Advance when all required signals pass on representative data. Record the
+decision and its supporting observations.
 
 ## Recovery strategy template
 

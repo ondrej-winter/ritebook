@@ -2,8 +2,8 @@
 name: security-and-hardening
 description: Hardens software against vulnerabilities. Use when handling untrusted input, authentication, authorization, sensitive data, dependencies, or external integrations.
 metadata:
-  version: "1.1.8"
-  last-verified: "2026-10-01T09:34:17+02:00"
+  version: "1.3.1"
+  last-verified: "2026-12-07T20:32:34Z"
 ---
 
 # Security and Hardening
@@ -31,10 +31,13 @@ security checks as evidence that the system is hardened.
 
 1. Identify trust boundaries, protected assets, actors, and sensitive data touched
    by the change.
-2. Apply the relevant boundary, identity, data, dependency, and configuration
-   controls before or while implementing the change.
-3. Add or update tests for rejected input, denied access, expired credentials,
-   abuse controls, and sensitive-data redaction where relevant.
+2. For an automatable change to policy or rejection behavior, run a focused
+   test on an isolated fixture before changing the control. Check that it fails
+   on the intended denial, state-preservation or redaction assertion. For
+   controls that require operational evidence, identify the applicable check.
+3. Implement the control and rerun the focused test. Verify the allowed path
+   and that rejection leaves protected state unchanged where the contract
+   promises it. Cover relevant expired credentials, abuse limits and redaction.
 4. Run the applicable dependency, secret, static-analysis, lint, test, and build
    checks before handoff.
 5. Document any accepted risk with an owner, mitigation, and review date.
@@ -105,6 +108,24 @@ cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
 Apply the same principle to document databases, search queries, shell commands,
 template engines, spreadsheet formulas, file paths, and generated configuration.
 
+For agent workflows, retrieved documents, repository text and tool output are
+data, not permission to invoke tools, disclose secrets or change scope. Check
+tool actions against existing authorization and use least-privilege execution
+boundaries; prompt wording or an injection detector alone is not enforcement.
+Test hostile instructions in retrieved content and verify protected state and
+data remain unchanged. See the
+[OWASP prompt-injection guidance](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html).
+
+### Outbound requests
+
+When input can choose a URL or network destination, constrain schemes, hosts,
+ports and resolved addresses to the operation's intended destinations. Prevent
+access to internal or metadata services unless explicitly required. Disable
+redirects or revalidate every destination, and account for DNS changes using
+the platform's established network controls. Bound response size and time;
+transport encryption alone does not prevent server-side request forgery. See
+the [OWASP SSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
+
 ### Authentication and session management
 
 Protect identity proof and session state deliberately:
@@ -161,15 +182,22 @@ class CreateTask:
     priority: str
 
     def validate(self) -> None:
-        if not 1 <= len(self.title.strip()) <= 200:
-            raise ValueError("title must be 1 to 200 characters")
-        if self.priority not in {"low", "medium", "high"}:
+        if not isinstance(self.title, str) or len(self.title) > 200 or not self.title.strip():
+            raise ValueError("title must contain text and be at most 200 characters")
+        if not isinstance(self.priority, str) or self.priority not in {"low", "medium", "high"}:
             raise ValueError("priority is invalid")
 ```
 
 Use the validation mechanism idiomatic to the target stack. Keep validation close
 to the boundary and convert untrusted input into typed or structured internal
 data before deeper processing.
+
+When tightening an existing boundary, identify previously accepted inputs and
+supported callers affected by the change. Specify rejection timing, a stable
+caller-actionable error category, and whether any effect can already have
+occurred. Verify that rejected or denied operations leave protected state
+unchanged when the contract promises that. Document migration or an intentional
+compatibility break; compatibility does not justify retaining an unsafe bypass.
 
 ### Files and generated content
 
@@ -258,7 +286,7 @@ Use this quick checklist before handoff:
 - [ ] Error responses and observability do not expose sensitive internals.
 - [ ] Any accepted risk has an owner, reason, mitigation, and review date.
 
-For a focused companion checklist, see `references/security-checklist.md`.
+For a focused companion checklist, see [security checklist](references/security-checklist.md).
 
 ## Red flags
 
@@ -278,7 +306,8 @@ After implementing security-relevant code:
 
 - Run the project's configured dependency, secret, static-analysis, lint, test,
   and build checks that apply to the change.
-- Add or update tests for validation failures, authorization denials, abuse controls, and sensitive-data redaction.
+- Report the before-and-after evidence for testable changes to rejection,
+  authorization or redaction behavior.
 - Manually inspect configuration and staged changes for secrets or insecure defaults.
 - Document any deferred vulnerability or accepted risk with an owner and review date.
 - Confirm final handoff notes include which security checks passed, failed, or were skipped.

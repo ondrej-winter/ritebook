@@ -1,3 +1,5 @@
+"""Map external configuration into application settings."""
+
 from example_app.features.runtime_configuration.adapters.inbound.env_settings_adapter.settings import (
     EnvSettings,
     load_settings_from_env,

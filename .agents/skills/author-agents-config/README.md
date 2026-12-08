@@ -51,7 +51,8 @@ procedure extraction.
 
 These are natural-language task examples, not a universal slash-command syntax.
 The agent infers init, update, sync, or audit from intent. "Audit and improve"
-selects inspection followed by scoped updates; an audit alone remains read-only.
+selects inspection followed by scoped updates. An audit preserves the subject
+and returns findings in the response or an explicitly requested report file.
 
 ## Package
 

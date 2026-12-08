@@ -1,35 +1,28 @@
 ---
 name: add-observability
-description: Add logs, metrics, traces, profiling, or operational notes when a workflow needs better runtime visibility or measurable evidence without unsupported performance claims.
+description: Use existing telemetry or add logs, metrics, traces, profiles, dashboards, alerts, and runbooks to answer an operational question about a workflow. Verify what the operator can observe.
 metadata:
-  version: "1.4.0"
-  last-verified: "2026-10-15T10:19:44Z"
+  version: "1.5.0"
+  last-verified: "2026-12-07T20:27:53Z"
 ---
 
 # Add Observability
 
-Use this skill to make runtime behavior diagnosable and operationally useful with
-the smallest safe set of logs, metrics, traces, profiles, dashboards, alerts, or
-runbook notes.
+Make runtime behavior diagnosable and operationally useful with the smallest safe
+set of logs, metrics, traces, profiles, dashboards, alerts, or runbook notes.
 
 ## Execution boundary
 
-Instrumentation changes require inspected source or configuration. If those are
-unavailable, provide a grounded contract or review where useful; do not invent
-integration details. Profiling or inspection may use an existing runtime without
-source access.
+Inspect the source or configuration that owns an instrumentation change. With
+runtime access alone, you can query existing signals or capture a profile. With
+design inputs alone, produce a contract or review grounded in those inputs.
 
-Match verification to the deliverable. A local log or profile needs captured
-runtime evidence; an exported signal needs evidence from the configured path and
-its consumer. A documentation-only change needs review of its instructions and
-queries, with unexecuted steps identified.
-
-Missing backend or runtime access does not prevent grounded implementation and
-available local checks. Label that result **implemented, verification incomplete**
-and state the remaining checks and access needed. A local capture does not prove
-backend delivery, and an unverified implementation does not satisfy a request for
-operational signals. Report blockers to that outcome while completing independent
-work.
+Verify a local log or profile where it is captured. Verify an exported signal
+through its configured consumer. For documentation, review the instructions and
+queries and identify any unexecuted steps. If an implementation request lacks
+runtime or backend access, complete the source change and available local checks.
+Label the result **implemented, verification incomplete** and name the missing
+check and access.
 
 ## When to use this skill
 
@@ -42,13 +35,12 @@ Use this skill when you need to:
 - create or revise an operational dashboard, alert, or troubleshooting path
 - profile a representative workload to gather diagnostic evidence
 
-Do not use this skill to justify toy benchmarks, noisy logs, speculative
-performance claims, or telemetry with no identified consumer or action.
-
 Use `performance-optimization` when the goal is to fix a measured bottleneck. Use
 `debugging-and-error-recovery` when an active failure first needs reproduction
-and root-cause repair. Use `shipping-and-launch` when observability is a release,
-rollout, or rollback gate. Use `security-and-hardening` when telemetry changes
+and root-cause repair. When `shipping-and-launch` needs a signal for a release
+gate, give the release owner the query and any outstanding checks. For an
+executed query, include its environment and result. The release owner makes
+the rollout decision. Consult `security-and-hardening` when telemetry changes
 sensitive-data collection, retention, access, or trust boundaries.
 
 ## Steps
@@ -80,6 +72,12 @@ for:
 - environment-specific configuration, sampling, retention, access, and cost limits
 - tests or local tools used to capture and inspect telemetry
 
+Try the operator's query or capture against a known case in the relevant
+environment when access permits. If the existing signal answers the question,
+deliver the evidence or update the requested dashboard, alert, or runbook.
+Otherwise identify the first gap between the workflow and the consumer. A
+wrong query, a missing export, and a missing measurement need different fixes.
+
 Prefer the existing stack and naming conventions. Do not introduce a new
 observability dependency or vendor-specific system unless the project already
 uses it or the user explicitly requests it. Identify generated, user-controlled,
@@ -99,12 +97,20 @@ Define each proposed signal before implementing it. Record:
 - expected query, dashboard, alert, investigation, or decision
 - owner and operational documentation when applicable
 
-Be explicit about retries and multi-stage work: distinguish attempts from logical
-operations and define when each measurement starts and ends. Treat existing
-signal names, types, units, and labels as interfaces: inspect dependent queries
-and alerts before changing them.
+For retries and multi-stage work, specify whose observation the signal records
+and when the measurement starts and ends. An enqueue acknowledgement establishes
+acceptance. A caller timeout alone leaves the remote outcome unknown. Measure job
+completion where the worker or workflow records the terminal result, counting
+attempts separately. Check dependent queries and alerts before changing a
+signal's name, type, unit, or labels.
 
-Keep the contract proportional to the change; a short task note may suffice.
+For each changed signal, record whether existing consumers still interpret it
+correctly. Renamed labels, changed histogram boundaries, and new outcomes can
+break queries even when export succeeds. If consumers must migrate, name the
+owner, transition period, and removal check; avoid counting old and new signals
+in the same aggregate during the transition.
+
+Keep the contract proportional to the change. A short task note may suffice.
 Use [Telemetry design and validation](references/telemetry-design-checklist.md)
 for a contract template and the relevant signal-specific checks.
 
@@ -131,7 +137,7 @@ reporting before adding manual signals.
 
 ### 5. Implement the smallest useful signal set
 
-Choose signals according to the question rather than adding every signal type.
+Choose the signal types needed to answer the question.
 
 - **Logs:** Use stable event names, structured fields, intentional severity, and
   safe correlation context. Log decisions, state transitions, and actionable
@@ -186,64 +192,51 @@ Make new signals usable:
 - runbooks explain likely causes, diagnostic queries, mitigation, escalation, and
   known blind spots
 
-Document sampling, aggregation, retention, and missing-data limitations. Use
-`update-project-docs` for durable project-facing changes.
+Document sampling, aggregation, retention, and missing-data limitations in the
+project's existing operational documentation. Use `update-project-docs` when
+available for durable project-facing changes.
 
 ### 8. Validate end to end
 
-Select checks for the changed signals and their consumers. Use isolated workloads
-and test alert destinations; production failure injection or notifying responders
-requires explicit authorization. Exercise representative success and failure paths
-plus timeout, retry, cancellation, or partial completion when relevant. Confirm:
+Use isolated workloads for test traffic. Route alert tests to a test destination.
+Production failure injection or notifying responders requires explicit
+authorization. Establish the expected result from the scenario or the workflow's
+recorded outcome before inspecting telemetry. For a dashboard, alert, or saved
+query, run the actual expression with its filters, grouping, and time window.
+Allow for the configured delivery delay and compare the result with the
+expectation at the resolution the signal supports.
 
-- the signal is emitted at the intended boundary and not duplicated
-- values, units, severity, status, timestamps, and correlation are correct
-- metric label cardinality and log or span field sizes stay within the contract,
-  and sensitive data is excluded
-- metrics can be queried and aggregated as intended, including zero or missing
-  behavior
-- trace context survives relevant boundaries and sampling behaves as documented
-- telemetry still reaches the intended local or configured backend
-- telemetry pipeline failure does not break or materially delay the workflow
-- volume, cardinality, and overhead are acceptable under representative load
-- changed dashboards and alerts display, trigger, deduplicate, and recover as
-  intended in the test environment
+Select the checks that apply to the deliverable.
 
-Use focused automated checks for construction and counting semantics where
-useful, plus runtime evidence for operational claims. Record the environment,
-commands, scenarios, queries, and captured output. Mark each relevant check as
-passed, failed, or not run with a reason; do not count a skipped check as
-verification. Remove temporary probes or document their owner and removal point.
+- Exercise relevant success, failure, timeout, retry, cancellation, and partial
+  completion paths. Check the emission point, count, value, unit, severity,
+  status, timestamp, and correlation against the contract.
+- Query metrics through the intended consumer. Check how it represents zero
+  traffic and missing data. For traces, check propagation and sampling across
+  the relevant boundaries.
+- Under representative load, check volume, metric cardinality, field sizes, and
+  overhead. Exercise pipeline degradation where relevant and verify the
+  workflow's result and latency.
+- Check the changed dashboard view or alert. For alerts, exercise firing,
+  deduplication, and recovery in the test environment.
 
-If claiming a performance or reliability improvement, preserve comparable
-before-and-after measurements and their limits; otherwise describe the result as
-added visibility and state how far it was verified.
+Use focused automated checks for signal construction and counting where useful.
+Use synthetic inputs when testing redaction. Verify both delivery of a permitted
+event and the policy's effect on sensitive fields or events. Remove temporary
+probes or record their owner and removal point.
 
-## Common failure modes
+## Handoff
 
-- adding fields or signals without a concrete query, consumer, or response
-- using raw paths, user identifiers, free-form errors, or payload values as metric
-  labels
-- treating sampled traces as complete traffic counts
-- logging the same exception at every layer
-- manually duplicating automatic instrumentation
-- paging on internal causes with no user impact or actionable response
-- allowing exporter latency or failure to affect the business path
-- claiming improvement when only instrumentation changed
+Give the operator the question, signal or profile, query or capture procedure,
+and action the result supports. State what was reused or changed, including any
+consumer migration, data limits, or blind spots. For each relevant check record
+the environment, scenario, expected and observed result, and whether it passed,
+failed, or was not run. Share sanitized counts or excerpts. Keep sensitive raw
+captures in their approved location.
 
-## Output checklist
-
-Report the applicable items:
-
-- operational question, workflow, consumer, and response are explicit
-- existing stack, automatic instrumentation, and data boundaries were inspected
-- signal contracts define names, semantics, units, attributes, and counting rules
-- instrumentation covers meaningful boundaries without duplicates
-- sensitive data, cardinality, volume, cost, and failure behavior were reviewed
-- dashboards, alerts, runbooks, and ownership were updated when needed
-- relevant success, failure, correlation, export, and degradation checks have
-  recorded outcomes and an explicit verification environment
-- measurement claims include comparable evidence and limitations
-- the result is labeled implemented and verified within a stated scope,
-  implemented with verification incomplete, design- or review-only, or blocked;
-  remaining checks and access needs are explicit
+For implementation, report **implemented and verified** within the stated scope
+or **implemented, verification incomplete** with the remaining checks and access
+needed. For an existing signal or one-time profile, report what you observed and
+where. Label design- or review-only work and blocked work explicitly. Reserve
+performance or reliability improvement claims for comparable before-and-after
+measurements, including their limits.

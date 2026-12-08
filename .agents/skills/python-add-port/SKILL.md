@@ -2,8 +2,8 @@
 name: python-add-port
 description: Add a technology-agnostic inbound or outbound application port interface to the owning vertical slice in a Python hexagonal project for a new use case or dependency.
 metadata:
-  version: "1.0.3"
-  last-verified: "2026-09-30T20:31:51+02:00"
+  version: "1.2.1"
+  last-verified: "2026-12-08T19:51:14Z"
 ---
 
 # Add a Port
@@ -60,6 +60,11 @@ Examples:
 - `EmailSenderPort`
 - `PaymentGatewayPort`
 
+Before creating files, inspect repository instructions, working-tree changes,
+the actual package root, and an existing port. Confirm the use-case contract
+and adapt paths and Protocol/ABC choices to the project. If the layout or
+required DTO decisions are missing, report that prerequisite before dependent work.
+
 ## Steps
 
 ### 1. Choose the file and name
@@ -108,6 +113,21 @@ class CreateInvoicePort(Protocol):
 
 For outbound ports, follow the same pattern using domain objects or application
 DTOs in the signature.
+
+Document each operation's preconditions, required/optional values, ownership and
+mutability of results, stable application failures, and observable effects.
+Specify sync/async behavior, cleanup, cancellation, retries, atomicity, and
+ordering when relevant. Distinguish absent results from failures and define
+collection bounds rather than leaving adapters to choose incompatible meanings.
+Inspect callers and existing implementations before changing an established
+signature, default, or exception contract; migrate all supported consumers.
+
+For protected operations, state how authenticated actor and tenant context
+arrive, where resource/action authorization is enforced, and what a denial
+returns without exposing sensitive state. A typed DTO or structural `Protocol`
+does not validate input or prove permission. Include denial and cross-tenant
+cases in the application/adapter contract checks without importing transport
+authentication types into the port.
 
 Store related command, query, and result DTOs under:
 
@@ -162,6 +182,12 @@ Test surrounding behavior instead:
 If the project uses runtime-checkable protocols or shared contract fixtures, add
 small targeted tests only when they provide clear value.
 
+Use the configured type checker at real call sites or explicit typed assignments
+to verify structural conformance; merely declaring a `Protocol` does not check
+every implementation. Runtime protocol checks do not prove argument types or
+behavioral semantics. Reuse observable contract fixtures across real adapters and
+fakes when their interchangeable behavior matters.
+
 ### 6. Review related changes
 
 When adding a new port, check whether the same change needs:
@@ -174,6 +200,12 @@ When adding a new port, check whether the same change needs:
 If a required adapter does not exist yet, use `python-add-adapter` for that
 follow-up work instead of embedding adapter logic into the port.
 
-If the overall change is a complete end-to-end use case spanning domain,
-application service, and tests, use `add-hexagonal-feature` as the primary
-feature workflow and use this skill only for the port-definition part.
+## Validation and handoff
+
+Run the project's configured focused contract tests, type checker, and
+architecture checks where applicable. Report the port path, consumers and
+implementations, promised semantics, wiring or adapter work still needed, and
+commands/results. A port declaration alone is not an integrated use case.
+If checks or a required follow-up skill are unavailable, identify the dependency
+and label the affected verification or integration incomplete; do not invent
+the missing procedure or claim structural typing proves runtime behavior.

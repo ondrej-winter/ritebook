@@ -1,19 +1,19 @@
 # Rhetorical Techniques
 
-Read this library only when the user requests an author influence, aphorism, or literary effect that benefits from a reference. Ordinary editing needs only the main skill, whose fidelity rules and exclusions still apply.
-
-Treat each writer as a mnemonic for transferable rhetorical techniques, not as a persona to simulate. Identify one to three useful techniques, apply only those supported by the source, and keep the result in the user's voice. Never import doctrine, politics, theology, biography, signature phrases, recurring imagery, habitual conclusions, or personal pathologies merely to evoke the writer.
-
-Never present generated text as a quotation from, or authentic writing by, a referenced author. If the user did not request a named influence, route by technique rather than silently assigning one.
+Use this reference for a requested author influence, aphorism, or literary effect.
+Choose one to three techniques that suit the passage and keep the author's voice.
+If the user asks for an effect without naming a writer, use the material table.
+Keep the reference writer's beliefs and signature phrases out of the rewrite.
+The main skill's fidelity rules and exclusions apply throughout.
 
 ## Author associations
 
 - **George Orwell:** Plain language, concrete wording, honest syntax, removal of cliché and inflation.
 - **Baltasar Gracián:** Strategic compression, maxim-like economy, conceptual pressure.
 - **Blaise Pascal:** Concision, paradox, moral and epistemic acuity, proportion between certainty and doubt.
-- **François de La Rochefoucauld:** Exact analysis of motive, vanity, rationalization, and self-deception.
+- **François de La Rochefoucauld:** Express a motive or rationalization the source already attributes in one precise sentence.
 - **Friedrich Nietzsche:** Rhythmic force, reversal of stale assumptions, decisive contrast, aphoristic finish.
-- **C. G. Jung:** Integration of psychological tensions, symbolic depth, attention to disowned motives and inner contradiction.
+- **C. G. Jung:** Bring an inner contradiction into focus by placing the subject's own conflicting statements together.
 - **Arthur Schopenhauer:** Lucid causal exposition, orderly argument, severe economy.
 - **Michel de Montaigne:** Humane intelligence, honest qualification, natural reflection, freedom from pomp.
 - **Jorge Luis Borges:** Conceptual density, elegant abstraction, and the occasional exact image.
@@ -29,25 +29,25 @@ Use these only when the material calls for their particular strength:
 - **Albert Camus:** Clean philosophical restraint and lucid tension.
 - **E. M. Cioran:** Extreme aphoristic compression; never import nihilism merely for atmosphere.
 - **Elias Canetti:** Compact observations about crowds, power, character, and human behavior.
-- **Karl Kraus:** Linguistic exactness, satire, and exposure of cliché or intellectual fraud.
+- **Karl Kraus:** Expose a cliché by setting its wording beside the specific event it describes.
 - **Niccolò Machiavelli:** Incentives, power, consequences, and unsentimental strategic analysis.
 - **Ralph Waldo Emerson:** Affirmative force, independence, elevation without submission.
 - **G. K. Chesterton:** Clarifying paradox, argumentative wit, and reversal; use sparingly.
 
 ## Routing by material
 
-Route by the effect the passage needs. Use the author associations only when the user requests one or when a named reference would genuinely help select a technique.
-
 | Material                       | Preferred techniques                                           |
 | ------------------------------ | -------------------------------------------------------------- |
 | Professional or technical      | Plain wording, explicit logic, compact causal explanation      |
 | Argument or criticism          | Exact distinctions, direct verbs, controlled contrast          |
-| Psychological observation      | Supported motive analysis, contradiction, self-deception       |
-| Strategy, power, or incentives | Incentives, consequences, causal realism                       |
+| Psychological observation      | Juxtapose reported words and actions. Attribute interpretations. |
+| Strategy, power, or incentives | Trace the stated incentive to its stated or predicted consequence. |
 | Personal reflection            | Honest qualification, humane cadence, freedom from pomp        |
 | Philosophical exposition       | Conceptual compression, orderly argument, exact qualification  |
 | Moral seriousness              | Austere attention and precision without sermonizing            |
 | Aphorism                       | Maximum density; paradox or reversal only when it clarifies    |
 | Wit or satire                  | Linguistic exactness and sparing, clarifying reversal          |
 
-Begin with plain clarity. Add compression, force, paradox, imagery, or psychological depth only where the supplied thought supports it. A reference author is permission to borrow a technique, never evidence for a new claim.
+For example, “Mara welcomed questions and interrupted twice” permits a compact
+contrast between her words and conduct. Saying she feared scrutiny assigns a
+motive the passage never gives.

@@ -1,8 +1,7 @@
 # Telemetry Design and Validation Checklist
 
-Use this reference when a change adds permanent telemetry or changes dashboards,
-alerts, sampling, export, retention, or operational interpretation. Keep only the
-sections that apply to the workflow.
+Use the relevant sections when designing a signal, capturing a profile, or
+checking how an operator consumes telemetry.
 
 ## Telemetry contract
 
@@ -12,7 +11,7 @@ Write one contract per signal or tightly related signal family.
 | --- | --- |
 | Operational question | `<question_the_signal_answers>` |
 | Consumer and response | `<owner_or_consumer>`; `<decision_or_action>` |
-| Workflow and boundary | `<workflow>`; `<emission_or_measurement_point>` |
+| Workflow and boundary | `<workflow>`, `<observer>`, `<emission_or_measurement_point>` |
 | Signal | `<log_event_metric_span_or_profile>` |
 | Name and meaning | `<stable_name>`; `<plain_language_semantics>` |
 | Outcome semantics | `<success_failure_timeout_cancel_retry_rules>` |
@@ -24,17 +23,30 @@ Write one contract per signal or tightly related signal family.
 | Operational surface | `<query_dashboard_alert_runbook_or_analysis>` |
 | Data handling | `<classification_redaction_retention_and_access>` |
 | Expected volume | `<events_or_series_and_growth_assumptions>` |
-| Validation evidence | `<environment_scenario_query_or_capture>`; `<result_or_remaining_check>` |
+| Validation evidence | `<environment_and_scenario>`, `<query_or_capture>`, `<expected_and_observed_result_or_remaining_check>` |
 
 Reject or redesign a proposed signal when its meaning changes by call site, its
 cost or data exposure cannot be controlled, or nobody can explain how it will be
 used. Bound metric label cardinality; bound log and span field sizes and apply
 data policy without excluding useful, permitted diagnostic identifiers.
 
-For a job that fails once then succeeds on retry, count two attempts (one failure,
-one success) and one logical operation (success). Keep these populations separate
-in rates. Define whether operation duration includes queue time and backoff;
-attempt duration measures only that attempt.
+### Worked check for job success
+
+The on-call dashboard measures the fraction of terminal jobs that succeeded.
+In an isolated run, job A fails its first attempt and succeeds on retry. Job B
+fails its only attempt and reaches terminal failure. Use the worker's recorded
+terminal states to establish the expected dashboard result.
+
+| Population in the test window | Successes | Total | Success fraction |
+| --- | ---: | ---: | ---: |
+| Terminal jobs | 1 | 2 | 1/2 |
+| Completed attempts | 1 | 3 | 1/3 |
+
+Run the dashboard expression for that workload and window after ingestion. A
+result of 1/3 points to attempt counting. Inspect the expression and emission
+boundary before adding another metric. If only enqueue acknowledgements are
+available, report the gap in terminal outcomes. For durations, state whether
+job time includes queueing and backoff. Measure attempt time within each attempt.
 
 ## Logs
 
@@ -170,21 +182,23 @@ attempt duration measures only that attempt.
 | Expected rejection | Correct outcome category without false error severity |
 | Failure | One owned error record and correct failure count or span status |
 | Timeout or cancellation | Distinct semantics where operators need them |
-| Retry | Attempts and logical operation are not accidentally double-counted |
+| Retry or redelivery | Attempt and terminal counts agree with the known workload |
 | Partial completion | Completed and incomplete work can be distinguished |
 | Concurrent work | Context does not leak across requests, jobs, or tenants |
 | Untrusted context | Malformed input is handled safely; outgoing context respects boundary policy |
 | Export unavailable | Workflow remains correct; buffering, drop, and recovery are bounded |
-| Sensitive input | Exported telemetry is redacted or omitted after the full pipeline |
+| Short-lived process with buffered export | Normal exit completes within the shutdown budget and the consumer sees the final record within the delivery window |
+| Sensitive input | A permitted control event arrives. The synthetic sensitive field or event is redacted or dropped as specified |
 | High-cardinality input | Labels remain bounded and volume stays within expectations |
 | Representative load | Runtime overhead, event volume, and active series are acceptable |
 | Aggregation or restart | Counts, rates, distributions, and missing-data behavior remain meaningful |
-| Dashboard or alert | Query displays correctly; alert triggers, deduplicates, and recovers |
+| Dashboard or alert | Consumer query agrees with the expected result for its population and window. The alert fires, deduplicates, and recovers as designed |
 
 Select relevant rows rather than treating every row as mandatory. Use local
 captures or automated tests for signal construction and counting semantics, then
 exercise the configured path before claiming end-to-end verification. Use test
-alert destinations and isolated workloads; live responder notifications or
-production failure injection need explicit authorization. Record the environment,
-evidence, and result for each selected row, including checks not performed and
-what is needed to complete them. Local success does not verify an untested backend.
+alert destinations and isolated workloads. Live responder notifications or
+production failure injection need explicit authorization. For short-lived
+processes, check the exporter's shutdown budget and state any known delivery
+limits on forced termination. OpenTelemetry defines the tracing provider's shutdown
+contract in the [Tracing SDK specification](https://opentelemetry.io/docs/specs/otel/trace/sdk/#shutdown).

@@ -2,8 +2,8 @@
 name: write-python-docstrings
 description: Write or revise concise Google-style Python docstrings and inline comments when contracts, invariants, or non-obvious behavior need explanation.
 metadata:
-  version: "1.1.2"
-  last-verified: "2026-09-30T20:31:51+02:00"
+  version: "1.1.4"
+  last-verified: "2026-12-07T20:33:39Z"
 ---
 
 # Write Python Docstrings
@@ -82,6 +82,12 @@ Describe parameters by name without repeating type information already present i
 the signature. Document only exceptions intentionally exposed to callers, and
 state what a returned or yielded value means when its meaning is not obvious.
 
+For iterators, async operations, context managers, or borrowed resources, explain
+when work and failures occur, who closes the resource, and whether values remain
+valid after return or context exit. Distinguish cancelling a wait from undoing
+effects. If omission, `None`, an empty value, or a default have different meanings,
+document them rather than letting the type hint imply equivalence.
+
 ### 6. Keep inline comments rare and useful
 
 Inline comments should explain why a choice exists, not narrate obvious code.
@@ -113,7 +119,9 @@ Before finishing, remove documentation that:
 Re-read each docstring beside the implementation and confirm that parameter names,
 return behavior, yielded values, exceptions, side effects, and constraints agree
 with the code. Run the narrowest available documentation lint, format, type-check,
-or test command that covers the changed Python files. If the project has no
+or test command that covers the changed Python files. Exercise changed examples
+through the documented public import. Use the project's doctest command where
+configured and check expected output against the supported runtime. If the project has no
 applicable automated check, report the manual review instead.
 
 ## Output checklist

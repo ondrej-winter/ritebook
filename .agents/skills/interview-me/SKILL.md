@@ -2,8 +2,8 @@
 name: interview-me
 description: Reduce uncertainty about a user's underlying intent through an adaptive XY-problem interview that scales from concise clarification to a full evidence-based model. Use when an ask is underspecified, solution-led, has material unresolved trade-offs, or the user explicitly requests an interview before idea refinement, specification, planning, or implementation.
 metadata:
-  version: "2.0.1"
-  last-verified: "2026-10-01T21:27:59+02:00"
+  version: "2.2.0"
+  last-verified: "2026-12-07T20:17:06Z"
 ---
 
 # Interview Me
@@ -90,13 +90,12 @@ path using an expanded current picture.
 
 ### Full path
 
-Maintain the complete operating model below. Show it through an expanded current
-picture on the first full-mode turn, immediately after escalation, and whenever
-an answer materially changes the hypothesis, XY-risk, primary user, outcome,
-route, or structure of the high-impact unknowns. A readiness step based on
-expected evidence does not by itself require expansion. Use the compact current
-picture on intervening turns where the core model remains stable so orientation
-stays visible without repeating the whole model.
+Maintain the complete operating model below. Expand the current picture on the
+first full-mode turn, immediately after escalation, and whenever an answer
+materially changes the hypothesis, XY-risk, primary user, outcome, route, or
+structure of high-impact unknowns. A readiness step based on expected evidence
+does not itself require expansion. On intervening turns, use the compact picture
+to retain orientation while the core model remains stable.
 
 ```text
 STATED SOLUTION (Y): <requested mechanism, artifact, or approach>
@@ -208,8 +207,8 @@ mode using the criteria above; an explicit request for an interview always uses
 the full path.
 
 Do not invent evidence. Label inferences as guesses and user statements as
-evidence. See `references/interview-examples.md` for the normative scenario
-matrix and worked examples.
+evidence. Read the [interview examples](references/interview-examples.md)
+when selecting interview depth or checking turn presentation.
 
 ### 2. Choose the next question by information gain
 
@@ -237,6 +236,12 @@ non-manipulative. It tests the model; it does not steer the user toward a prefer
 answer. Do not batch questions. Wait for the answer before selecting the next
 highest-value unknown.
 
+Ask for the minimum information needed for the decision. Do not request
+passwords, tokens, private keys or raw personal records; use redacted examples,
+roles and data categories. If the user supplies sensitive values, do not repeat
+them in the current picture, final artifact or downstream handoff. Clarify
+permissions and privacy constraints without collecting the protected data itself.
+
 ### 3. Update from evidence and escalate when needed
 
 After each answer:
@@ -254,10 +259,14 @@ practice" by asking for the decision, threshold, failure mode, or trade-off they
 represent. When convention may be masking preference, ask what result the user
 would choose if the named solution were not required.
 
-When a user delegates a material choice with "whatever you think is best," record
-the delegation as evidence, present the relevant options and consequences, then
-ask them to choose or explicitly authorize an assumption. Delegation alone does
-not resolve the trade-off.
+When the user delegates a choice, identify which decision and constraints the
+delegation covers. Choose within those bounds, record the instruction, selected
+option and rationale, and carry them into the intent restatement and handoff.
+For example, delegating the export row scope within existing permissions allows
+the interviewer to choose filtered rows and explain why. Ask a focused question
+if the delegated boundary is unclear or the choice would exceed it. Confirmation
+of the final interview restatement covers the resulting intent without reopening
+the delegated decision.
 
 ### 4. Separate intent questions from factual questions
 
@@ -302,6 +311,9 @@ ACCEPTED ASSUMPTIONS: <user-authorized assumptions, or none>
 OPEN QUESTIONS / BLOCKERS: <unresolved items and impact, or none>
 NEXT STEP: <idea-refine | spec-driven-development | source-driven-development | other>
 ```
+
+Include the choice, authority, bounds and rationale in the handoff when the
+user delegated a decision.
 
 Ask for direct confirmation. A clear approval of the concrete restate, including
 "yes," "approved," or "sounds good; proceed," is confirmation. If the response
@@ -356,6 +368,7 @@ Before handing off, verify that:
 - every current question selected exactly one unknown or requested one approval,
   was self-contained, and was selected for expected decision value
 - every guess was falsifiable and did not present inference as user evidence
+- each delegated decision stayed within its recorded authority
 - every material unknown was resolved, accepted explicitly, or recorded as a
   blocker with its impact
 - the final restate matched the selected path and requested direct confirmation

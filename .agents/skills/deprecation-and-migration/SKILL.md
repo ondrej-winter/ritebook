@@ -2,8 +2,8 @@
 name: deprecation-and-migration
 description: Plan and execute safe deprecations, migrations, replacements, and removals by measuring usage, supporting consumers, preserving compatibility, and making evidence-based removal decisions.
 metadata:
-  version: "1.2.3"
-  last-verified: "2026-10-01T09:34:17+02:00"
+  version: "2.0.0"
+  last-verified: "2026-12-07T20:17:18Z"
 ---
 
 # Deprecation and Migration
@@ -17,15 +17,19 @@ Deprecation is the decision and communication process. Migration is the work of
 moving consumers safely from the old path to the new one. Removal happens only
 after usage evidence, observation limits, and residual risk have been evaluated.
 
-This workflow has distinct completion states. A deprecation or migration plan may
-be complete when it records evidence gaps, owners, support windows, migration
-steps, removal gates, and verification methods; label it planning-only and not
-executed. An executed migration requires changing each in-scope consumer and
-verifying compatibility. A removal requires the applicable evidence, approvals,
-cleanup, and post-removal validation. If execution was requested but the required
-repository, telemetry, consumer, or approval access is unavailable, report the
-affected phase as blocked. Never report a plan as a completed migration or
-removal.
+Keep completion states distinct:
+
+- A deprecation or migration plan may be complete when it records evidence gaps,
+  owners, support windows, migration steps, removal gates, and verification
+  methods. Label it planning-only and not executed.
+- An executed migration requires changing each in-scope consumer and verifying
+  compatibility.
+- A removal requires the applicable evidence, approvals, cleanup, and
+  post-removal validation.
+
+If requested execution lacks required repository, telemetry, consumer, or approval
+access, report the affected phase as blocked. Never report a plan as a completed
+migration or removal.
 
 ## When to use this skill
 
@@ -71,9 +75,9 @@ replacement before announcing removal.
 
 ### 2. Measure usage and ownership
 
-Do not rely on guesses. Gather evidence from available sources such as metrics,
-logs, dependency analysis, repository search, configuration, support tickets,
-runtime traces, docs, and owner interviews.
+Gather usage evidence from available metrics, logs, dependency analysis,
+repository search, configuration, support tickets, runtime traces, docs, and
+owner interviews.
 
 Record:
 
@@ -118,6 +122,25 @@ Use incremental migration patterns when risk is high, such as parallel run,
 adapter, compatibility shim, feature flag, canary, staged rollout, or staged
 consumer migration.
 
+For a mixed-version transition, define which old and new readers/writers may
+coexist, who owns writes, and how partial migration is resumed. Shadow or parallel
+runs must not duplicate external effects. Before promising rollback, verify that
+the old consumer can still read data and configuration written by the replacement;
+otherwise specify roll-forward or compensation and its limits.
+
+Preserve authorization, tenant isolation, redaction and retention across both
+paths, including backfills, temporary copies and rollback. A compatibility shim
+must not bypass a newly required security check. Account for credential
+revocation and deletion requests during the transition; do not restore revoked
+access or deleted sensitive data when falling back. Test denial paths alongside
+successful mixed-version use.
+
+For backfills or parallel runs, define bounded batch size, concurrency, rate and
+retry limits, durable progress checkpoints, and pause/resume behavior. Account
+for the combined load of old, new, and migration work. Measure representative
+throughput and impact on live latency or resource budgets before scaling up;
+pause or throttle when the agreed limits are exceeded.
+
 ### 5. Announce and document
 
 Write a concise notice:
@@ -132,7 +155,8 @@ Removal owner: <owner or decision maker>
 Migration deadline: <date or none>
 Affected consumers: <known scope>
 Removal criteria: <evidence, support window, approvals, and risk acceptance>
-Evidence classification: <proven zero usage, no known active consumers, or remaining usage cannot be observed>
+Evidence classification: <observed active usage, proven zero usage, no known active consumers, or remaining usage cannot be observed>
+Observation coverage: <population, window and blind spots>
 Migration steps:
 
 1. <step>
@@ -159,17 +183,21 @@ over leaving consumers to infer the work.
 
 ### 7. Make an evidence-based removal decision
 
-Before removal, classify the strongest conclusion the available evidence supports:
+Before removal, classify the strongest conclusion the available evidence supports.
+Record observation coverage separately so gaps cannot hide a confirmed caller.
 
+- **Observed active usage:** one or more consumers still use the old surface.
+  Record the consumers or cohorts, evidence, owner and migration or exception
+  status. This classification takes precedence whenever active use is observed.
 - **Proven zero usage:** the consumer population is controlled, measurement is
   sufficiently complete, and a representative observation window shows no active
   usage.
 - **No known active consumers:** available telemetry, dependency checks, repository
   searches, records, and owner outreach found no active consumer, but coverage is
   incomplete.
-- **Remaining usage cannot be observed:** consumers may exist outside available
-  telemetry or organizational control, such as public APIs, offline clients,
-  distributed installations, or externally owned integrations.
+- **Remaining usage cannot be observed:** the relevant consumer population is
+  outside available observation, such as offline clients or externally owned
+  installations. Record what prevents observation.
 
 Do not claim proven zero usage when the consumer population or measurement coverage
 is incomplete. Record the evidence sources, observation window, blind spots, and
@@ -183,7 +211,12 @@ For every classification, verify:
 - stakeholders accept the removal timing
 
 Require proven zero usage when consumers are controlled and measurement is
-sufficiently complete. Otherwise, removal may proceed only when:
+sufficiently complete. Confirmed active use in that population holds removal
+until migration and a new observation window establish zero use. For other
+populations, keep the old path available while confirmed consumers migrate.
+A decision to end support with a known active consumer must identify the
+impact, that consumer's disposition, and the decision maker's explicit
+exception. Removal of an incompletely observable surface also requires:
 
 - the documented support window and migration deadline have elapsed
 - affected audiences received reasonable migration notice through available
@@ -223,8 +256,10 @@ Retain any durable migration or historical notice that consumers still need.
 - advisory or compulsory status is documented
 - migration guide and support path exist
 - consumers are migrated incrementally where needed
-- removal evidence is classified as proven zero usage, no known active
-  consumers, or remaining usage cannot be observed
+- removal evidence records observed active usage, proven zero usage, no known
+  active consumers, or remaining usage that cannot be observed, alongside coverage
+- known active consumers have migration work or an explicitly recorded
+  disposition before an approved end of support
 - proven zero usage is required where consumers and measurement are controlled;
   otherwise the support window, notice, approval, and residual-risk gates are met
 - old code, tests, docs, configuration, and notices are cleaned up

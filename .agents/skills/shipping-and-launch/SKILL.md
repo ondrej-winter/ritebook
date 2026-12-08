@@ -2,29 +2,28 @@
 name: shipping-and-launch
 description: Prepare production launches with risk-based readiness checks, staged rollout, monitoring, and an explicit recovery strategy. Use before deploying a feature, migration, or other production change.
 metadata:
-  version: "1.6.3"
-  last-verified: "2026-10-01T09:34:17+02:00"
+  version: "1.6.9"
+  last-verified: "2026-12-07T20:32:34Z"
 ---
 
 # Shipping and Launch
 
 ## Overview
 
-Ship with confidence. The goal is not just to deploy, but to deploy safely, with
-monitoring in place, a recovery plan ready, and a clear understanding of what
-success looks like. Make each launch observable and incremental when the system
+Deploy safely with monitoring in place, a recovery plan ready, and clear success
+criteria. Make each launch observable and incremental when the system
 allows it. Define an explicit recovery strategy: rollback, disablement,
 roll-forward, compensation, or documented irreversibility with accepted risk and
 containment measures when no technical reversal is possible.
 
-This workflow has two distinct outcomes. A launch plan can be completed without
-changing production state when it records readiness gaps, rollout stages,
-monitoring thresholds, decision owners, and recovery procedures; label it
-planning-only and not deployed. An executed launch requires explicit
-authorization and production access, followed by deployment and observed
-post-launch evidence. If deployment was requested but authorization, access, or
-required monitoring is unavailable, report the launch as blocked. Never present
-a launch plan or pre-launch review as a completed deployment.
+A launch plan can be complete without changing production state when it records
+readiness gaps, rollout stages, monitoring thresholds, decision owners, and
+recovery procedures. Label it planning-only and not deployed.
+
+An executed launch requires explicit authorization, production access, deployment,
+and observed post-launch evidence. If requested deployment lacks authorization,
+access, or required monitoring, report it as blocked. Never present a launch plan
+or pre-launch review as a completed deployment.
 
 ## When to Use
 
@@ -49,8 +48,9 @@ active failure that needs root-cause repair.
    accessibility verification when those risks apply.
 4. Define the rollout sequence, monitoring thresholds, recovery triggers, and
    recovery path before changing production state.
-5. Deploy incrementally, verify post-launch signals, and hold or execute the
-   recovery plan when thresholds are missed.
+5. At each stage, evaluate the recovery triggers first. With no trigger, hold
+   while a hold condition applies or evidence is insufficient. Advance only
+   when all advance conditions pass.
 6. Record launch evidence, accepted residual risks, cleanup owners, and any
    follow-up work after the release.
 
@@ -65,7 +65,12 @@ Before changing production state, confirm that:
 - user, operator, API, integration, runbook, changelog, and decision documentation is current where relevant
 - security, performance, and accessibility checks are complete when those risks apply
 
-Use `references/launch-readiness-checklist.md` for the full cross-cutting
+Bind this evidence to the exact release revision and artifact identity. Identify
+supported old/new client, service, schema, and configuration combinations during
+rollout and recovery. Test compatibility before promotion; turning off a feature
+does not reverse data already written or remove a published contract.
+
+Use [launch readiness checklist](references/launch-readiness-checklist.md) for the full cross-cutting
 checklist and monitoring categories. Use the focused security, performance, and
 accessibility references when those risks apply. Record skipped checks, reasons,
 accepted risk, and owners.
@@ -102,10 +107,13 @@ release control off, internal exposure, a small canary, increasing cohorts, and
 full rollout. Advance only when representative evidence satisfies the defined
 thresholds, and retain the ability to stop or reduce exposure at every stage.
 
-Execute the recovery plan when a release-specific threshold is missed or a new
-severe failure, data-integrity risk, or security issue appears. For a worked rollout
-sequence and example decision table, see
-`references/launch-planning-examples.md`.
+Execute recovery as soon as a recovery condition is met, including a severe
+failure or unacceptable data-integrity or security impact regardless of traffic
+volume. With no recovery trigger, advance only when representative observations
+satisfy every advance condition and no hold condition applies. Otherwise hold
+the current exposure and record the missing evidence and next observation point.
+For a worked rollout sequence and example decision table, see
+[launch planning examples](references/launch-planning-examples.md).
 
 ## Monitoring and Observability
 
@@ -148,16 +156,16 @@ and how operators will contain or repair harm.
 Document project-derived triggers, decision ownership, commands or runbooks, data
 and state handling, verification, communication, and recovery or containment time
 targets. Dry-run the mechanism when practical. For a reusable template, see
-`references/launch-planning-examples.md`.
+[launch planning examples](references/launch-planning-examples.md).
 
 ## See Also
 
 - For the detailed cross-cutting readiness checklist, see
-  `references/launch-readiness-checklist.md`
-- For security pre-launch checks, see `references/security-checklist.md`
-- For performance pre-launch checklist, see `references/performance-checklist.md`
-- For accessibility verification before launch, see `references/accessibility-checklist.md`
-- For worked rollout and recovery examples, see `references/launch-planning-examples.md`
+  [launch readiness checklist](references/launch-readiness-checklist.md)
+- For security pre-launch checks, see [security checklist](references/security-checklist.md)
+- For performance pre-launch checklist, see [performance checklist](references/performance-checklist.md)
+- For accessibility verification before launch, see [accessibility checklist](references/accessibility-checklist.md)
+- For worked rollout and recovery examples, see [launch planning examples](references/launch-planning-examples.md)
 
 ## Common Rationalizations
 
@@ -193,7 +201,8 @@ Before an executed deployment:
 - [ ] Runtime release control configured (if applicable)
 - [ ] Recovery strategy documented
 - [ ] Monitoring views and alerts set up
-- [ ] Team notified of deployment
+- [ ] Any required release notification has an owner, audience and channel.
+      Record delivery when sending was authorized and observed.
 
 After deploying:
 

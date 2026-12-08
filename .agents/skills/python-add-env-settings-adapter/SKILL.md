@@ -2,8 +2,8 @@
 name: python-add-env-settings-adapter
 description: Add an environment-backed runtime settings adapter to a Python hexagonal vertical-slice app or library, using a configuration slice, application-owned settings DTOs, pydantic-settings adapter validation, and focused tests.
 metadata:
-  version: "1.0.3"
-  last-verified: "2026-09-30T20:31:51+02:00"
+  version: "1.3.1"
+  last-verified: "2026-12-07T20:33:38Z"
 ---
 
 # Add an Environment Settings Adapter
@@ -21,7 +21,8 @@ This skill follows a concrete env settings adapter pattern:
   application DTO,
 - tests isolate the process environment and `.env` lookup.
 
-Use `assets/` templates as starting points, then adapt fields, aliases,
+Resolve the linked assets from the installed skill directory, separately from
+the target project. Use templates as starting points, then adapt fields, aliases,
 defaults, validation rules, and package paths to the target project.
 
 ## Prerequisites
@@ -74,7 +75,7 @@ existing test layout. Keep the same responsibilities and dependency direction.
 
 Create or update
 `src/<app_name>/features/runtime_configuration/application/dtos/app_settings.py`
-from `assets/app_settings.template.py`.
+from [app_settings.template.py](assets/app_settings.template.py).
 
 The DTO should:
 
@@ -86,14 +87,17 @@ The DTO should:
 
 If the project exposes DTOs from the configuration slice's
 `application/dtos/__init__.py`, export `AppSettings` there following the local
-pattern.
+pattern. Otherwise change the adapter and test imports to the concrete
+`application.dtos.app_settings` module; the bundled templates assume the
+package-level export. Inspect the actual package and existing configuration
+before rendering; do not replace established settings or expose live values.
 
 ### 2. Add or reuse a configuration exception
 
 If the project does not already have an application-level configuration error,
 add one to
 `src/<app_name>/features/runtime_configuration/application/exceptions.py` using
-`assets/exceptions.template.py` as a guide.
+[exceptions.template.py](assets/exceptions.template.py) as a guide.
 
 The adapter should translate `pydantic` validation failures into this exception
 so callers do not depend on adapter library exception types.
@@ -104,9 +108,9 @@ Create
 `src/<app_name>/features/runtime_configuration/adapters/inbound/env_settings_adapter/`
 with:
 
-- `__init__.py` from `assets/env_settings_adapter_init.template.py`,
-- `adapter.py` from `assets/env_settings_adapter_adapter.template.py`,
-- `settings.py` from `assets/env_settings_adapter_settings.template.py`.
+- `__init__.py` from [env_settings_adapter_init.template.py](assets/env_settings_adapter_init.template.py),
+- `adapter.py` from [env_settings_adapter_adapter.template.py](assets/env_settings_adapter_adapter.template.py),
+- `settings.py` from [env_settings_adapter_settings.template.py](assets/env_settings_adapter_settings.template.py).
 
 Replace the example `example_app` package, `example app` display name,
 `EXAMPLE_APP` environment prefix, aliases, defaults, and field names with
@@ -132,12 +136,38 @@ SettingsConfigDict(
     env_file=".env",
     env_file_encoding="utf-8",
     case_sensitive=False,
-    populate_by_name=True,
     extra="ignore",
+    hide_input_in_errors=True,
 )
 ```
 
 Keep `pydantic` and `pydantic-settings` imports inside the adapter package.
+
+Verify source precedence against the installed dependency version. For this
+template's `load()` path, process environment overrides `.env`, then application
+defaults apply. Blank selected values fail validation rather than falling back.
+Each field declares both the prefixed alias and its field name in an ordered
+`AliasChoices`. The prefixed spelling wins within one source, and either
+spelling in the process environment wins over either spelling in the file.
+Keep name-based population disabled so both sources resolve to the same preferred
+key before merging. Matching is case-insensitive. Document this accepted surface
+before changing it. `.env` lookup and relative output paths use the process working directory;
+converting a string to `Path` does not expand `~` or make it absolute.
+
+Keep secrets out of both adapter-model and DTO representations. Suppressing
+`repr` does not redact explicit serialization or field access; callers must not
+log the whole settings object as a dictionary. Catch the application exception
+type rather than parsing its human-readable message.
+
+Translate dotenv read and UTF-8 decoding failures at the same boundary as
+validation failures. Suppress the source exception when raising the safe
+application error (`raise ConfigurationError(...) from None`). A chained
+`ValidationError` can include configuration input in ordinary tracebacks.
+`hide_input_in_errors` protects displayed validation messages, not `.errors()`,
+exception context inspection or traceback tools that capture locals. Do not
+serialize these diagnostics or settings values into logs. See the
+[Pydantic configuration reference](https://docs.pydantic.dev/latest/api/config/#pydantic.config.ConfigDict.hide_input_in_errors)
+and [Python exception chaining](https://docs.python.org/3/reference/simple_stmts.html#the-raise-statement).
 
 ### 5. Keep `adapter.py` thin
 
@@ -155,23 +185,29 @@ Update the CLI bootstrap, HTTP startup, worker startup, or other composition roo
 to:
 
 1. instantiate `EnvSettingsAdapter`,
-2. call `load()` once at startup,
+2. call `load()` once when starting the service or constructing the selected
+   CLI command that requires configuration,
 3. pass the resulting `AppSettings` into logging setup, service factories, and
    adapters that need runtime configuration.
 
-Keep environment access centralized. Do not scatter `os.getenv()` calls across
-the codebase once this adapter exists.
+Keep environment access centralized. CLI parsing, help, version, and any
+configuration-free command must work without the required secret or dotenv file.
+Exercise those paths in an empty working directory through every supported launcher.
 
 ### 7. Test DTO defaults and adapter behavior
 
 Create or update tests from:
 
-- `assets/test_app_settings.template.py`,
-- `assets/test_env_settings.template.py`.
+- [test_app_settings.template.py](assets/test_app_settings.template.py),
+- [test_env_settings.template.py](assets/test_env_settings.template.py).
 
 Adapter tests should use `monkeypatch` for environment variables and an autouse
 fixture that changes into `tmp_path` so developer-local `.env` files cannot
 affect test results.
+
+Clear every supported alias and field-name environment spelling, including
+case variants, before each test. Removing only the uppercase alias does not
+isolate a case-insensitive boundary.
 
 Cover at least:
 
@@ -180,13 +216,19 @@ Cover at least:
 - explicit values are trimmed and passed through,
 - unset optional values use intended defaults,
 - path-like values become `Path`,
-- unrelated environment variables are ignored.
+- unrelated environment variables are ignored,
+- environment precedence over `.env` for like and crossed alias/field spellings
+  in both directions, including blank override rejection,
+- secret exclusion from adapter and DTO representations.
+- an existing dotenv file that cannot be read or decoded,
+- sanitized configuration error tracebacks, including unrelated secret-bearing
+  `.env` values when a required field is missing.
 
 ### 8. Document every settings option
 
 When adding or changing the settings model, create or update a canonical settings
 reference under `docs/`, such as `docs/configuration.md`, using
-`assets/configuration.template.md` as a starting point.
+[configuration.template.md](assets/configuration.template.md) as a starting point.
 
 The settings reference should list every option exposed by `EnvSettings` and
 include:
@@ -203,7 +245,7 @@ Keep this file synchronized with `settings.py`, `AppSettings`, and tests.
 
 ### 9. Maintain `.env.example`
 
-Create or update the root `.env.example` from `assets/env.example.template`.
+Create or update the root `.env.example` from [env.example.template](assets/env.example.template).
 
 The example file should list all supported environment variables, including
 optional variables with defaults. Use safe placeholders for secret values and do
@@ -213,7 +255,7 @@ not include real credentials, tokens, private keys, or production URLs.
 
 Add or update a short configuration section in the main project documentation,
 usually root `README.md`, using
-`assets/readme_configuration_section.template.md` as a guide.
+[readme_configuration_section.template.md](assets/readme_configuration_section.template.md) as a guide.
 
 The README section should point readers to the canonical settings reference and
 the `.env.example` file rather than duplicating the full settings table.
@@ -227,17 +269,10 @@ decision.
 
 ### 11. Validate locally
 
-Run focused tests first, then the repository quality gate.
-
-Preferred order:
-
-1. settings DTO and env adapter tests,
-2. `uv run ruff check .`,
-3. `uv run mypy .`,
-4. `uv run pytest`.
-
-When available, use `run-python-quality-gate` for the full Python validation
-pass.
+Run the settings DTO and environment adapter tests first. Then run the quality
+gate required by the target project's `AGENTS.md` and executable task
+definitions, using its configured lint, type, architecture, and test commands.
+Report any unavailable checks and their limits.
 
 ## Design checklist
 
@@ -246,7 +281,8 @@ pass.
 - Runtime defaults are intentional and defined in either the DTO or adapter model
   consistently.
 - Validation errors are translated into an application exception.
-- The composition root loads configuration once and passes the DTO inward.
+- The composition root supplies one settings snapshot to the service or command
+  that needs it.
 - Tests isolate both environment variables and `.env` file lookup.
 - `docs/configuration.md`, `.env.example`, README links, and settings tests stay
   synchronized with every `EnvSettings` field.

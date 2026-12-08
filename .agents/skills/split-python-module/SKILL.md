@@ -2,8 +2,8 @@
 name: split-python-module
 description: Split a growing Python module or package while preserving behavior, boundaries, imports, public APIs, and reviewability when code has mixed responsibilities or needs clearer ownership.
 metadata:
-  version: "1.1.2"
-  last-verified: "2026-09-30T20:31:51+02:00"
+  version: "1.2.1"
+  last-verified: "2026-12-07T20:33:38Z"
 ---
 
 # Split a Python Module
@@ -60,6 +60,8 @@ Before moving code, identify:
 - string-based references in configuration, plugin registration, or dynamic imports
 - test patch targets and other references to module-qualified names
 - import-time initialization or registration that callers may rely on
+- persisted qualified names, including pickle data, and resource lookups relative
+  to a module or package location
 - any risk of circular imports after the split
 
 Preserve public import paths only when they are intentionally stable. If you
@@ -103,11 +105,25 @@ If the module exposes a public API, verify:
 
 If a compatibility break is intentional, document it clearly.
 
+A re-export preserves a name lookup but may change class/function module identity,
+newly serialized qualified names, or the location a monkeypatch must intercept.
+Check representative saved data and dynamic callers in each supported upgrade or
+downgrade direction. Verify patch behavior, not just that the old attribute still
+exists. Retain a compatibility shim or define a migration when required.
+
+Use trusted synthetic fixtures for serialization compatibility checks. Never
+unpickle an untrusted saved object or import a user-supplied plugin merely to
+verify its old module path; both can execute code. Preserve validation and
+authorization entry points when relocating code, and keep their rejection tests
+at the public boundary.
+
 ### 7. Run focused validation
 
 Run the narrowest checks that prove the split is safe:
 
-- import smoke tests for preserved public paths
+- import smoke tests for preserved public paths, starting a fresh interpreter
+  for each supported entry point when import order or registration matters.
+  A previous import in the test process can mask a cycle or missing initializer
 - impacted tests
 - lint or type checks for touched modules
 - a search for stale references to moved module-qualified names

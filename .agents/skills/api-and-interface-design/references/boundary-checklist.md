@@ -16,7 +16,8 @@ or consumer evidence.
   may be revealed when access is denied.
 - For retriable writes, define how retries remain safe, whether through operation
   semantics, idempotency keys, or conflict detection. When using idempotency keys,
-  define their scope, retention, replay response, and conflict behavior.
+  define their scope and retention. Specify the result of an in-flight duplicate,
+  a replay after completion, and reuse of a key with different input.
 - Define deadlines, cancellation propagation, retry guidance, rate limits, and
   whether a timeout can occur after a commit.
 - For reads, define caching, freshness, conditional requests, and consistency when
@@ -52,6 +53,9 @@ or consumer evidence.
   valid after a call returns.
 - State synchronous or asynchronous behavior, concurrency or thread-safety
   guarantees, cancellation, and callback or re-entrancy rules.
+- For iterators, streams, or subscriptions, define backpressure or buffering
+  limits, who closes the resource, and whether cancellation stops production or
+  only delivery. State how completion and partial failure reach the consumer.
 - Use stable domain types and errors; avoid exposing dependency-specific objects
   unless adopting that dependency is an intentional consumer requirement.
 - Check source, binary, serialization, and runtime compatibility as applicable to
@@ -70,6 +74,8 @@ or consumer evidence.
 - Reserve stdout for promised result data and stderr for diagnostics when machine
   consumption matters.
 - Define exit codes by failure category; do not require scripts to parse prose.
+- Exercise the command as a script would. A change to the documented exit status
+  for an empty result can break shell control flow even if stdout is identical.
 - Specify stable machine-readable formats separately from human-readable output,
   including schema or version behavior where needed.
 - Define TTY versus non-TTY behavior, prompts, confirmation, quiet or verbose
@@ -108,6 +114,10 @@ or consumer evidence.
   intended contract.
 - Define schema evolution, downgrade behavior, migration, and removal of deprecated
   keys or fields.
+- Exercise a save through the oldest supported editor that can open the new
+  format. For example, set a new optional theme to `dark`, edit an unrelated
+  label in the older editor, then reopen in the newer one. A reset to the
+  default reveals data loss even though both readers accepted the file.
 
 ## Common compatibility traps
 

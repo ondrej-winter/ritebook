@@ -2,8 +2,8 @@
 name: using-agnostic-software-development-skills
 description: Discover and invoke technology-agnostic software development skills. Use when starting general engineering work or deciding which reusable workflow skill applies to a task.
 metadata:
-  version: "2.5.3"
-  last-verified: "2026-10-01T09:34:17+02:00"
+  version: "2.7.0"
+  last-verified: "2026-12-08T19:45:52Z"
 ---
 
 # Using Agnostic Software Development Skills
@@ -18,9 +18,6 @@ needs language or platform mechanics.
 
 ## Steps
 
-At the start of a task, identify the development phase and apply the corresponding
-skill.
-
 1. Classify the task by the user's current need.
 2. Select the primary skill that matches the first applicable phase.
 3. Add secondary skills only when their trigger is directly present.
@@ -29,10 +26,11 @@ skill.
 5. Read the selected skill's execution requirements and fallbacks where they
    appear in its workflow. Before an execution-dependent step, confirm that the
    required repository, command, runtime, service, or review access is available.
-6. If required execution is unavailable, return a clearly labeled design- or
-   review-only artifact only when the skill documents one that is independently
-   useful. Otherwise report the workflow as blocked. Never count skipped required
-   execution as successful verification.
+6. If a capability is unavailable, follow the selected skill's evidence and
+   fallback rules. Retain locally implemented work and checks when external
+   verification is pending. Name the missing observation and its effect on
+   completion. A design or review artifact can satisfy a documented fallback.
+   Mark the affected step blocked when its required work cannot proceed.
 7. Follow each selected skill's remaining steps, including verification.
 8. Report the selected skills, execution status, validation evidence, bounded
    fallbacks, blockers, and remaining limitations in the task handoff.
@@ -41,16 +39,24 @@ Use this routing guide:
 
 ```
 Task arrives
+- Active production outage or suspected user impact requiring triage or mitigation: production-incident-response
 - User does not know what they want yet: interview-me
 - Have a rough concept and need variants: idea-refine
 - Requirements are incomplete, conflicting, scattered, or need durable agreement: spec-driven-development
+- Choosing between viable system designs: system-design
+- Designing stored records, relationships, or integrity rules: persistent-data-modeling
+- Deciding which failures a test suite must catch or what its existing assertions miss: risk-based-test-strategy
+- Designing or implementing security controls, or reviewing a trust boundary: security-and-hardening
+- Investigating a reported slowdown or meeting a performance target: performance-optimization
 - Precise fix or small edit with clear acceptance criteria: work directly from the request
 - Have settled requirements and need tasks: planning-and-task-breakdown
   - Need plan review before coding: review-implementation-plan
 - Implementing a multi-file or non-minimal change: incremental-implementation
   - For each behavior change that automated tests can verify, apply test-driven-development inside the slice before implementation
   - Hexagonal architecture or vertical-slice boundary work: hexagonal-vertical-slices
-  - UI work: frontend-ui-engineering
+  - Browser-rendered UI: frontend-ui-engineering
+  - Native UI: the applicable platform skill when available
+  - Hybrid UI: verify the browser content and native integration on their respective surfaces
   - API work: api-and-interface-design
   - Need better context: context-engineering
   - Need doc-verified code: source-driven-development
@@ -59,7 +65,7 @@ Task arrives
 - Need browser runtime evidence: browser-runtime-verification
 - Need full local quality checks: run-local-quality-gate
 - Adding logs, metrics, traces, profiling, or dashboards: add-observability
-- Something broke: debugging-and-error-recovery
+- Reproducing a failure, finding its cause, or preventing recurrence: debugging-and-error-recovery
 - Reviewing code: code-review-and-quality
   - Too complex: code-simplification
   - Security concerns: security-and-hardening
@@ -71,6 +77,7 @@ Task arrives
 - Writing docs or ADRs: documentation-and-adrs
   - Need a project documentation update: update-project-docs
   - Need an architecture decision record: write-adr
+  - Need shared repository policy or client adapters: author-agents-config
 - Creating, updating, or reviewing skills: author-agent-skill
 - Creating, auditing, or synchronizing repository agent instructions and client adapters: author-agents-config
 - Deploying or launching: shipping-and-launch
@@ -78,12 +85,11 @@ Task arrives
 
 ## Workflow execution and relationship contract
 
-State runtime requirements in ordinary workflow prose near the step that needs
-them. Distinguish mandatory evidence from conditional enhancements. When required
-execution is unavailable, use only a documented bounded fallback and label it as
-design- or review-only and runtime-unverified. If no independently useful fallback
-exists, stop the affected workflow as blocked. Missing execution never proves an
-execution or verification acceptance criterion.
+State runtime requirements near the step that needs them. Preserve the
+specialist's distinction between completed local checks, outstanding external
+verification, design or review results, and blocked execution. For example, a
+local telemetry test can prove signal emission while collector delivery still
+requires observation. Missing required evidence keeps that criterion open.
 
 Use one of these relationship terms when catalog or workflow prose composes
 skills:
@@ -97,9 +103,16 @@ Optional related skills are not recursively activated merely because they are
 listed. Activate them only when their own trigger is present or an explicit
 handoff step requires them.
 
+At a handoff, carry the user's scope and existing authorization, canonical
+artifact or revision, settled decisions, unresolved blockers, and verification
+already performed. State the receiving skill's concrete deliverable. Routing
+does not turn a review into edits, a plan into implementation, or local validation
+into permission to publish; preserve those distinctions across workflows.
+
 ## Core Operating Behaviors
 
-These behaviors apply at all times, across all skills. They are non-negotiable.
+Apply these behaviors within the selected workflow and current task scope.
+They do not override higher-priority instructions or existing authorization.
 
 ### 1. Surface Assumptions
 
@@ -110,19 +123,25 @@ Assumptions I am making:
 1. [assumption about requirements]
 2. [assumption about architecture]
 3. [assumption about scope]
-Correct me now or I will proceed with these.
+Basis and impact: <evidence, delegated authority, and work affected if false>
+Resolution: <non-blocking working assumption, settled decision, or required decision>
 ```
 
-Don't silently fill in ambiguous requirements. The most common failure mode is making wrong assumptions and running with them unchecked. Surface uncertainty early — it's cheaper than rework.
+Proceed under a working assumption only where its uncertainty does not invalidate
+the work. Resolve material requirement decisions from evidence or existing
+authority; ask when neither settles them. Silence is not acceptance.
+
+Unchecked wrong assumptions are the most common failure mode. Do not silently
+fill ambiguous requirements; surface uncertainty early to avoid costlier rework.
 
 ### 2. Manage Confusion Actively
 
 When you encounter inconsistencies, conflicting requirements, or unclear specifications:
 
-1. Stop and do not proceed with a guess.
+1. Pause work that depends on the unresolved decision.
 2. Name the specific confusion.
 3. Present the tradeoff or ask the clarifying question.
-4. Wait for resolution before continuing.
+4. Wait for resolution before dependent work; continue independent work.
 
 **Bad:** Silently picking one interpretation and hoping it's right.
 **Good:** "I see X in the spec but Y in the existing code. Which takes precedence?"
@@ -140,15 +159,10 @@ Sycophancy is a failure mode. "Of course!" followed by implementing a bad idea h
 
 ### 4. Enforce Simplicity
 
-Your natural tendency is to overcomplicate. Actively resist it.
-
-Before finishing any implementation, ask:
-
-- Can this be done in fewer lines?
-- Are these abstractions earning their complexity?
-- Would a staff engineer look at this and say "why didn't you just..."?
-
-If you build 1000 lines and 100 would suffice, you have failed. Prefer the boring, obvious solution. Cleverness is expensive.
+Check whether a maintainer can trace the behavior, understand the names and
+verify the result. When an abstraction adds indirection, identify the contract
+or repeated work that justifies it. Preserve readable branches and explicit
+failure handling when shortening them would hide the behavior.
 
 ### 5. Maintain Scope Discipline
 
@@ -162,11 +176,12 @@ Do not:
 - Delete code that seems unused without explicit approval
 - Add features not in the spec because they "seem useful"
 
-Your job is surgical precision, not unsolicited renovation.
-
 ### 6. Verify, Don't Assume
 
-Every skill includes a verification step. A task is not complete until verification passes. "Seems right" is never sufficient — there must be evidence (passing tests, build output, runtime data).
+Match the evidence to the requested result. A review can cite a reachable
+failure path in a diff. A plan can trace a requirement to a task and its
+acceptance check. For executed behavior, report the test, build or observation
+that demonstrated it. Mark any required observation still outstanding.
 
 ## Failure Modes to Avoid
 
@@ -197,4 +212,4 @@ These are the subtle errors that look like productivity but create problems:
 
 Not every task needs every skill. Compose only the workflows whose triggers are
 present. For a conditional lifecycle graph and the full phase-by-phase skill
-table, see `references/catalog-reference.md`.
+table, read the [catalog reference](references/catalog-reference.md).

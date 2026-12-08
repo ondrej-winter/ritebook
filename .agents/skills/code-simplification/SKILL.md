@@ -2,8 +2,8 @@
 name: code-simplification
 description: Simplify working code without changing behavior by reducing unnecessary complexity, improving names and structure, preserving project conventions, and validating each refactoring step.
 metadata:
-  version: "1.1.5"
-  last-verified: "2026-10-01T09:34:17+02:00"
+  version: "1.1.10"
+  last-verified: "2026-12-07T20:31:59Z"
 ---
 
 # Code Simplification
@@ -16,12 +16,11 @@ Every simplification must preserve inputs, outputs, side effects, ordering, erro
 behavior, and compatibility-sensitive contracts unless the user explicitly asks
 for a behavior change.
 
-Completing a simplification requires permission to edit the code and run the
-checks that establish and preserve relevant behavior. If those checks cannot run,
-return a simplification review or proposed diff only when it is independently
-useful, label it review-only and runtime-unverified, and do not apply the refactor
-or claim behavior preservation. If the request requires changed code, report the
-workflow as blocked.
+Choose evidence that can distinguish the old and new behavior. For a local
+rename, compare symbol bindings and check every use. For a change to evaluation
+order, exercise the affected branch and its side effects. If a necessary check
+cannot run, identify which changes you can substantiate independently. Defer
+any change whose equivalence depends on the missing evidence.
 
 ## When to use this skill
 
@@ -109,6 +108,12 @@ Answer:
 
 If you cannot answer these questions, read more context before simplifying.
 
+Before renaming or removing apparently internal code, check exports, dynamic
+registration, serialized names, reflection, and configuration references. A
+missing direct call site does not prove there are no consumers. Keep a supported
+name or adapter when required; move an intentional contract change to an explicit
+migration rather than calling it behavior-preserving simplification.
+
 ### 2. Identify concrete simplification opportunities
 
 Look for specific signals:
@@ -126,8 +131,6 @@ Avoid vague claims such as “clean this up” without naming what will become e
 to understand.
 
 ### 3. Make one reviewable change at a time
-
-Apply simplifications incrementally.
 
 For each simplification:
 
@@ -199,11 +202,16 @@ if user.is_active and user.email_verified and not user.is_locked:
 
 # After
 can_receive_notification = (
-    user.is_active and user.email_verified and not user.is_locked
+    bool(user.is_active) and bool(user.email_verified) and not user.is_locked
 )
 if can_receive_notification:
     send_notification(user)
 ```
+
+Python's `and` can return a falsey operand. Converting each predicate to a
+Boolean at its original decision point preserves short-circuit order and avoids
+a second truth check on an object when the named result is used. For fields
+already guaranteed to be Boolean, the explicit conversions are unnecessary.
 
 ## Red flags
 

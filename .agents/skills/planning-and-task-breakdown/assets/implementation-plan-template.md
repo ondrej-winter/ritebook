@@ -7,7 +7,9 @@
 **Requirements source:** [Canonical spec, issue, or user instruction; revision
 when available.]
 
-**Readiness:** [Ready | Needs revision | Blocked — choose one, with rationale.]
+**Readiness:** [Use the project's lifecycle state and explain which work it
+permits. If the project has no lifecycle, use Ready, Needs revision or Blocked
+with a brief rationale.]
 
 **Next action:** [Ready task IDs or the exact condition needed to proceed. State
 any existing execution boundary that applies.]

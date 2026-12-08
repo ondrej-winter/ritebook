@@ -91,10 +91,19 @@ configure(parser) -> decode(feature_namespace) -> run(decoded_command, context)
 This lifecycle keeps parsing separate from execution and makes invalid user input
 testable before any business workflow runs.
 
+Keep configuration and decoding free of business effects and expensive dependency
+construction. A registration or decoding failure must not run a command. Treat
+context streams as borrowed: runners may write/read as documented but must not
+close caller-owned streams or replace process globals. Bootstrap owns resources
+it creates and releases them on success, failure, and cancellation.
+
 ## Contract sketch
 
 The exact implementation should follow local Python version and parser-library
-conventions. A typical `argparse` contract is:
+conventions. The sketch uses Python 3.12+ type-alias and generic-parameter
+syntax. For an older supported runtime, express the same contract with
+`TypeVar`, `Generic`, and assignment-style aliases; do not upgrade the project
+merely to copy the example. A typical `argparse` contract is:
 
 ```python
 from collections.abc import Callable
@@ -226,10 +235,14 @@ bootstrap.cli.features.<feature_name>
 Lazy construction avoids creating expensive clients, loading credentials, or
 opening resources for commands that were not selected.
 
-For package applications, expose one bootstrap `main(argv: Sequence[str] | None)
+For package applications, expose one bootstrap `main(argv: Sequence[str] | None = None)
 -> int` through the console-script entry and make `__main__.py` call that same
 function. This keeps installed-script and `python -m <app_name>` behavior in
 lockstep.
+
+`None` reads process arguments; an explicit empty sequence means no arguments and
+must not fall back to `sys.argv`. Keep reusable invocations independent so tests
+and embedding callers do not inherit a previous registration or parsed state.
 
 ## Architecture enforcement examples
 
@@ -246,13 +259,55 @@ as:
 If feature adapters import an adapter-owned shell contract, record the exception
 and the approved modules in project documentation or an ADR.
 
+## Upgrading the starter CLI
+
+The starter supports the console executable and the nested module launcher
+`python -m <app_name>.adapters.inbound.cli`. Retain both and make the launchers
+delegate to the same bootstrap entry point. A root package launcher can be
+added separately. Preserve the bare call's exit 0 and empty streams, offline
+help and version, and the usage exit 2 for unknown flags. Run these cases on the
+installed wheel without settings. Load the settings adapter only after selecting
+a command that needs it.
+
+Inventory callers that import the original `main()` as well. The starter unit
+tests expect argparse's `SystemExit` for help, version, and usage errors.
+If that callable is public, retain its behavior in a compatibility wrapper.
+If the project promises only the process API, test those streams and exit codes
+at the launchers and test the new reusable shell's integer return independently.
+
+If a feature registrar uses a shell-owned public contract, add one exact
+`ignore_imports` edge per registrar to the existing
+`features-do-not-import-product-cli-or-bootstrap` contract. For example:
+
+```toml
+ignore_imports = [
+    "example_app.features.invoices.adapters.inbound.cli.registration -> example_app.adapters.inbound.cli.command",
+]
+```
+
+In `generic-cli-shell-stays-feature-agnostic`, keep the legacy launcher listed,
+add the real generic shell modules to `source_modules`, and grant this one edge:
+
+```toml
+ignore_imports = [
+    "example_app.adapters.inbound.cli.__main__ -> example_app.bootstrap.cli.entrypoint",
+]
+```
+
+Substitute the real import paths. A neutral contract location can remove the
+need for the first exception. Run the five scaffold contracts with the migrated
+wiring. In a disposable copy, verify that a registrar importing a private parser
+or a generic parser importing bootstrap still fails the relevant contract.
+
 ## Test matrix
 
 Useful tests include:
 
 - root help uses stdout and exits successfully
 - root `--version` reports canonical installed package metadata on stdout and exits successfully without a subcommand
-- missing subcommand and invalid flags use stderr and return the usage exit code
+- bare invocation preserves the established behavior (silent exit 0 for the
+  starter). If a new product requires a subcommand, test its documented usage
+  diagnostic and exit code. Invalid flags use stderr and the usage exit code
 - global flags are accepted only where documented
 - duplicate command names fail registration
 - blank, untrimmed, or invalid command names fail registration

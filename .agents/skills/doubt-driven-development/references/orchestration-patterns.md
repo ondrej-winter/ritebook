@@ -8,7 +8,9 @@ fresh-context checks.
 - The main session owns orchestration.
 - Specialist reviewers receive a narrow artifact, contract, and question.
 - Reviewers return findings, evidence, and uncertainty without spawning more reviewers.
-- The main session integrates findings and decides the next action.
+- The main session reconciles findings against the artifact. In a review it
+  returns findings to the owner. In an authorized editing assignment it can
+  revise the artifact within scope and send that revision for another cycle.
 
 ## Anti-patterns
 

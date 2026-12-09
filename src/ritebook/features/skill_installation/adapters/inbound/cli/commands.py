@@ -47,7 +47,8 @@ def run_install_skill(
     except (SkillInstallationError, ValueError) as err:
         print(_error_message(err), file=stderr)
         return 1
-    print(f"Installed {result.requirement} to {result.target}", file=stdout)
+    target = escape_terminal_control_characters(result.target)
+    print(f"Installed {result.requirement} to {target}", file=stdout)
     return 0
 
 
@@ -65,6 +66,7 @@ def run_install(
             force=args.force,
             registry_path=args.registry_path,
             lockfile_path=args.lockfile,
+            skip_refresh=args.skip_index_refresh,
         )
         result = install_from_requirements.execute(command)
     except (SkillInstallationError, ValueError) as err:
@@ -104,13 +106,17 @@ def _issue_detail(issue: ReconciliationIssue, command: InstallFromRequirementsCo
         "Review every current declaration before rerunning sync with --force."
     )
     if issue.code == "local-changes" and issue.requirement is not None:
-        root = Path(command.requirements_file).expanduser().resolve(strict=False).parent
+        requirements = Path(command.requirements_file).expanduser().resolve(strict=False)
+        root = requirements.parent
         lockfile = (
             Path(command.lockfile_path).expanduser().resolve(strict=False)
             if command.lockfile_path is not None
             else root / "ritebook.lock"
         )
-        contribution = shlex.join(["ritebook", "skills", "contribute", issue.requirement, "--lockfile", str(lockfile)])
+        arguments = ["ritebook", "skills", "contribute", issue.requirement, "--lockfile", str(lockfile)]
+        if requirements != lockfile.with_name("ritebook.toml") or lockfile.name != "ritebook.lock":
+            arguments.extend(("--file", str(requirements)))
+        contribution = shlex.join(arguments)
         detail += (
             f" Prepare a local contribution with cd {shlex.quote(str(root))} && {contribution} "
             "(manual push/review follows)."

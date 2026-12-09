@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import re
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
+
+import pytest
 
 from tests.e2e.conftest import run_git
 
@@ -34,6 +36,7 @@ class InstalledContributionSkill:
     contribution_root: Path
 
 
+@pytest.mark.parametrize("dislocated_lock", [False, True])
 def test_publish_skill_change_creates_isolated_branch_and_commit(
     tmp_path: Path,
     run_cli: CliRunner,
@@ -41,6 +44,8 @@ def test_publish_skill_change_creates_isolated_branch_and_commit(
     git_repository: GitRepositoryFactory,
     registry_path: Path,
     cache_root: Path,
+    *,
+    dislocated_lock: bool,
 ) -> None:
     installed = _install_contribution_skill(
         tmp_path=tmp_path,
@@ -50,6 +55,10 @@ def test_publish_skill_change_creates_isolated_branch_and_commit(
         registry_path=registry_path,
         cache_root=cache_root,
     )
+    if dislocated_lock:
+        lockfile = tmp_path / "separate-state" / "skills.lock"
+        lockfile.parent.mkdir()
+        installed = replace(installed, lockfile=installed.lockfile.rename(lockfile))
     skill_file = installed.installed_skill / "SKILL.md"
     _replace_description(
         skill_file,
@@ -63,6 +72,11 @@ def test_publish_skill_change_creates_isolated_branch_and_commit(
     skipped.assert_failure()
     assert "local-changes" in skipped.stderr
     assert f"skills contribute {SKILL_REFERENCE} --lockfile {installed.lockfile}" in skipped.stderr
+    manifest = installed.consumer_repository / "ritebook.toml"
+    if dislocated_lock:
+        assert f"--file {manifest}" in skipped.stderr
+    else:
+        assert "--file" not in skipped.stderr
     assert "Review every current declaration" in skipped.stderr
     preserved = _read_json(installed.lockfile)["skills"][0]
     assert preserved["installed_tree_digest"] == baseline["installed_tree_digest"]
@@ -70,7 +84,11 @@ def test_publish_skill_change_creates_isolated_branch_and_commit(
     assert preserved["status"] == "local_changes"
     assert not (installed.consumer_repository / ".ritebook").exists()
 
-    result = _publish_skill_change(run_cli, installed)
+    result = (
+        _publish_dislocated_skill_change(run_cli, installed)
+        if dislocated_lock
+        else _publish_skill_change(run_cli, installed)
+    )
 
     result.assert_success()
     assert result.stderr == ""
@@ -122,13 +140,7 @@ def test_publish_skill_change_reports_no_local_changes(
     result.assert_success()
     assert result.stdout == (f"No local changes to publish for {SKILL_REFERENCE}\n")
     assert result.stderr == ""
-    checkout = _single_contribution_checkout(installed.contribution_root)
-    assert _git_output(checkout, "branch", "--list", "ritebook/*") == ""
-    assert _git_output(checkout, "rev-parse", "HEAD") == _git_output(
-        installed.source_repository.path,
-        "rev-parse",
-        "HEAD",
-    )
+    assert not installed.contribution_root.exists()
     _assert_source_repository_unchanged(installed.source_repository)
 
 
@@ -163,11 +175,11 @@ def test_publish_skill_change_rejects_collection_only_reference_before_checkout(
     )
 
     result.assert_failure()
-    assert result.stderr == "ritebook: error: no lockfile entry found for company-skills/software-development\n"
+    assert "no lockfile entry found for company-skills/software-development" in result.stderr
     assert not installed.contribution_root.exists()
 
 
-def test_publish_skill_change_fails_when_upstream_skill_changed(
+def test_publish_skill_change_preserves_overlapping_branch_changes_for_review(
     tmp_path: Path,
     run_cli: CliRunner,
     write_valid_skill: SkillWriter,
@@ -183,6 +195,9 @@ def test_publish_skill_change_fails_when_upstream_skill_changed(
         registry_path=registry_path,
         cache_root=cache_root,
     )
+    locked_commit = _git_output(installed.source_repository.path, "rev-parse", "HEAD")
+    locked_branch = _git_output(installed.source_repository.path, "branch", "--show-current")
+    _replace_description(installed.installed_skill / "SKILL.md", replacement="Helps review local code changes.")
     _replace_description(
         installed.source_repository.path / SOURCE_SKILL_PATH / "SKILL.md",
         replacement="Helps review upstream code changes.",
@@ -191,20 +206,80 @@ def test_publish_skill_change_fails_when_upstream_skill_changed(
 
     result = _publish_skill_change(run_cli, installed)
 
-    result.assert_failure()
-    assert result.stdout == ""
-    assert result.stderr == (
-        "ritebook: error: upstream changed since locked revision; update or reinstall "
-        "the skill or reconcile the source changes manually before retrying\n"
-    )
-    checkout = _single_contribution_checkout(installed.contribution_root)
-    assert _git_output(checkout, "branch", "--list", "ritebook/*") == ""
-    assert _git_output(checkout, "rev-parse", "HEAD") == _git_output(
-        installed.source_repository.path,
-        "rev-parse",
-        "HEAD",
+    result.assert_success()
+    output = _prepared_output(result)
+    assert output.review_target == locked_branch
+    assert _git_output(output.checkout, "rev-parse", "HEAD^") == locked_commit
+    assert "Helps review local code changes." in (output.checkout / SOURCE_SKILL_PATH / "SKILL.md").read_text(
+        encoding="utf-8"
     )
     _assert_source_repository_unchanged(installed.source_repository)
+
+
+@pytest.mark.parametrize("testing_is_landed", [False, True])
+def test_grouped_contribution_commits_review_edits_and_reconciles_only_landed_edits(
+    tmp_path: Path,
+    run_cli: CliRunner,
+    write_valid_skill: SkillWriter,
+    git_repository: GitRepositoryFactory,
+    registry_path: Path,
+    cache_root: Path,
+    *,
+    testing_is_landed: bool,
+) -> None:
+    installed = _install_contribution_skill(
+        tmp_path=tmp_path,
+        run_cli=run_cli,
+        write_valid_skill=write_valid_skill,
+        git_repository=git_repository,
+        registry_path=registry_path,
+        cache_root=cache_root,
+        additional_skills=("testing", "documentation"),
+    )
+    targets = installed.installed_skill.parent
+    before = {entry["skill_name"]: entry for entry in _read_json(installed.lockfile)["skills"]}
+    (installed.installed_skill / "notes.md").write_text("Local review edit.\n", encoding="utf-8")
+    (targets / "testing" / "notes.md").write_text("Already landed.\n", encoding="utf-8")
+    (targets / "documentation" / "notes.md").write_text("Not selected.\n", encoding="utf-8")
+    testing_path = SOURCE_SKILL_PATH.parent / "testing"
+    if testing_is_landed:
+        upstream_testing = installed.source_repository.path / testing_path
+        (upstream_testing / "notes.md").write_text("Already landed.\n", encoding="utf-8")
+        installed.source_repository.commit_all("Land testing notes upstream")
+
+    testing_ref = SKILL_REFERENCE.rsplit("/", 1)[0] + "/testing"
+    result = run_cli(
+        ["skills", "contribute", SKILL_REFERENCE, testing_ref, "--contribution-root", str(installed.contribution_root)],
+        cwd=installed.consumer_repository,
+    )
+
+    result.assert_success()
+    proposal = _prepared_output(result)
+    expected_references = SKILL_REFERENCE if testing_is_landed else f"{SKILL_REFERENCE}, {testing_ref}"
+    assert proposal.skill_reference == expected_references
+    assert _git_output(proposal.checkout, "rev-parse", "HEAD^") == before["code-review"]["source_revision"]
+    expected_paths = {
+        "ritebook-index.json",
+        f"{SOURCE_SKILL_PATH.as_posix()}/notes.md",
+    }
+    if not testing_is_landed:
+        expected_paths.add(f"{testing_path.as_posix()}/notes.md")
+    assert (
+        set(_git_output(proposal.checkout, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").splitlines())
+        == expected_paths
+    )
+    after = {entry["skill_name"]: entry for entry in _read_json(installed.lockfile)["skills"]}
+    assert after["code-review"] == before["code-review"]
+    assert after["documentation"] == before["documentation"]
+    if testing_is_landed:
+        assert f": {testing_ref}; updated ritebook.lock." in result.stdout
+        assert after["testing"]["source_revision"] == _git_output(installed.source_repository.path, "rev-parse", "HEAD")
+        assert after["testing"]["installed_tree_digest"] != before["testing"]["installed_tree_digest"]
+    else:
+        assert "Already upstream" not in result.stdout
+        assert after["testing"] == before["testing"]
+    assert (targets / "testing" / "notes.md").read_text(encoding="utf-8") == "Already landed.\n"
+    assert (targets / "documentation" / "notes.md").read_text(encoding="utf-8") == "Not selected.\n"
 
 
 @dataclass(frozen=True)
@@ -215,6 +290,7 @@ class PreparedOutput:
     branch_name: str
     commit_hash: str
     checkout: Path
+    review_target: str
     next_step: str
 
 
@@ -226,6 +302,7 @@ def _install_contribution_skill(
     git_repository: GitRepositoryFactory,
     registry_path: Path,
     cache_root: Path,
+    additional_skills: tuple[str, ...] = (),
 ) -> InstalledContributionSkill:
     source_repository = git_repository(tmp_path / "published-index")
     fixture_skill_file = write_valid_skill(
@@ -237,6 +314,9 @@ def _install_contribution_skill(
         fixture_skill_file.parent,
         source_skills_root / CATALOG_SKILL_PATH,
     )
+    for name in additional_skills:
+        fixture_file = write_valid_skill(name, f"Helps with {name}.")
+        shutil.copytree(fixture_file.parent, source_skills_root / CATALOG_SKILL_PATH.parent / name)
 
     publish_result = run_cli(
         [
@@ -268,7 +348,7 @@ def _install_contribution_skill(
 
     consumer = tmp_path / "consumer"
     requirements_file = consumer / "ritebook.toml"
-    lockfile = consumer / "state" / "ritebook.lock"
+    lockfile = consumer / "ritebook.lock"
     contribution_root = tmp_path / "contributions"
     consumer.mkdir()
     requirements_file.write_text(
@@ -279,7 +359,11 @@ agents = ".agents/skills"
 [[skills]]
 name = "company-skills/software-development/code-review"
 target = "agents"
-""".lstrip(),
+""".lstrip()
+        + "".join(
+            f'\n[[skills]]\nname = "company-skills/software-development/{name}"\ntarget = "agents"\n'
+            for name in additional_skills
+        ),
         encoding="utf-8",
     )
     install_result = run_cli(
@@ -314,8 +398,6 @@ def _publish_skill_change(
             "skills",
             "contribute",
             SKILL_REFERENCE,
-            "--lockfile",
-            str(installed.lockfile),
             "--contribution-root",
             str(installed.contribution_root),
         ],
@@ -323,15 +405,33 @@ def _publish_skill_change(
     )
 
 
+def _publish_dislocated_skill_change(run_cli: CliRunner, installed: InstalledContributionSkill) -> CliResult:
+    args = [
+        "skills",
+        "contribute",
+        SKILL_REFERENCE,
+        "--lockfile",
+        str(installed.lockfile),
+        "--contribution-root",
+        str(installed.contribution_root),
+    ]
+    ambiguous = run_cli(args, cwd=installed.lockfile.parent)
+    ambiguous.assert_failure()
+    assert "supply --file" in ambiguous.stderr
+    assert not installed.contribution_root.exists()
+    return run_cli([*args, "--file", "../consumer/ritebook.toml"], cwd=installed.lockfile.parent)
+
+
 def _prepared_output(result: CliResult) -> PreparedOutput:
     lines = result.stdout.splitlines()
-    assert len(lines) == 5
+    assert len(lines) >= 6
     return PreparedOutput(
         skill_reference=lines[0].removeprefix("Prepared contribution for "),
         branch_name=lines[1].removeprefix("Branch: "),
         commit_hash=lines[2].removeprefix("Commit: "),
         checkout=Path(lines[3].removeprefix("Checkout: ")),
-        next_step=lines[4],
+        review_target=lines[4].removeprefix("Review target: "),
+        next_step=lines[5],
     )
 
 
@@ -341,14 +441,6 @@ def _replace_description(skill_file: Path, *, replacement: str) -> None:
         content.replace("Helps review code changes.", replacement),
         encoding="utf-8",
     )
-
-
-def _single_contribution_checkout(contribution_root: Path) -> Path:
-    markers = tuple(
-        contribution_root.glob("*/*/.git/ritebook-contribution-workspace"),
-    )
-    assert len(markers) == 1
-    return markers[0].parents[1]
 
 
 def _git_output(repository: Path, *arguments: str) -> str:

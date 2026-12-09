@@ -18,7 +18,7 @@ def test_toml_requirements_reader_reads_targets_and_skill_entries(
         """
         [targets]
         claude = ".claude/skills"
-        shared = "../shared-agent-skills"
+        shared = "shared-agent-skills"
 
         [[skills]]
         name = "platform-skills/code-review"
@@ -34,7 +34,7 @@ def test_toml_requirements_reader_reads_targets_and_skill_entries(
 
     assert result.targets == {
         "claude": ".claude/skills",
-        "shared": "../shared-agent-skills",
+        "shared": "shared-agent-skills",
     }
     assert [skill.name for skill in result.skills] == [
         "platform-skills/code-review",
@@ -61,6 +61,30 @@ def test_toml_requirements_reader_supports_target_paths_without_targets(
     assert result.targets == {}
     assert result.skills[0].target is None
     assert result.skills[0].target_path == ".claude/skills/code-review"
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        '[indexes.bad-]\nsource = "https://example.invalid/repo.git"',
+        '[indexes.example]\nsource = "../local-path"',
+        '[indexes.example]\nsource = "ext::unsupported"',
+        '[indexes.example]\nsource = "https://user:fixture-token@example.invalid/repo.git"',
+        '[indexes.example]\nsource = "https://example.invalid/repo.git"\nbranch = "refs/tags/not-a-branch"',
+        '[indexes.example]\nsource = "https://example.invalid/repo.git"\nbranch = "bad..branch"',
+        '[indexes.example]\nsource = "https://example.invalid/repo.git"\nwhen = "later"',
+    ],
+)
+def test_toml_requirements_reader_rejects_an_invalid_unused_index_declaration(
+    tmp_path: Path,
+    declaration: str,
+) -> None:
+    requirements_file = write_requirements(tmp_path, f"skills = []\n{declaration}\n")
+
+    with pytest.raises(RequirementsReadError) as failure:
+        TomlRequirementsReader().read_requirements(str(requirements_file))
+
+    assert "fixture-token" not in str(failure.value)
 
 
 def test_toml_requirements_reader_rejects_missing_file(tmp_path: Path) -> None:

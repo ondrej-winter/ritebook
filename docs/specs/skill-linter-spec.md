@@ -5,17 +5,18 @@
 - State: Active
 - Revision: 1.5
 - Acceptance basis: Existing active Agent Skills adoption and validation contract.
+- Accepted by / on: Not recorded.
 - Owner: Ritebook maintainers
-- Last reviewed: 2026-10-16
+- Last reviewed: 2026-12-09
 - Implementation state: Implemented
 - Dependencies: [Shared Catalog Contract](shared-catalog-contract-spec.md)
 
 ## Objective and Context
 
-Ritebook's validation-only workflow serves skill authors, maintainers, CI,
-and the publisher slice. It discovers catalog candidates, validates each
-`SKILL.md` header, and emits deterministic path-scoped diagnostics without
-modifying publisher or consumer state.
+Ritebook's validation-only workflow checks the catalog paths and skill headers
+required for publication. It emits deterministic diagnostics without modifying
+publisher or consumer state. Install and sync reuse the header checks for a single
+selected skill.
 
 ### Design rationale
 
@@ -24,6 +25,11 @@ the portable header baseline. Ritebook adopts it through the explicit rules belo
 and validates catalog layout separately. Collection-specific profiles may require
 standard optional fields, such as flat string lifecycle metadata, without making
 those fields mandatory for portable validity.
+The upstream [`skills-ref` validator](https://github.com/agentskills/agentskills/tree/main/skills-ref)
+is an optional comparison tool, not a runtime dependency or a substitute for
+the rules deliberately adopted here. Ritebook requires exact ASCII skill names
+in both validation APIs. The Shared Catalog Contract separately governs catalog
+paths, including the collection segment.
 
 The linter owns discovery and YAML parsing. Its complete immutable snapshot lets
 the publisher use validated data without rereading potentially changed files.
@@ -38,21 +44,22 @@ protects installation and contribution.
   precondition for index generation.
 - Filesystem discovery and YAML parsing remain in outbound adapters.
 - The application validator accepts the minimal two-field Agent Skills header,
-  validates all supported optional fields, and rejects unknown or invalid fields
-  without exposing source contents.
-- Filesystem discovery reports the raw candidate count and translates per-file
-  parse, read, and UTF-8 failures into deterministic path-scoped issues while root
-  inspection failures remain command-level errors.
+  rejects unknown fields, and checks the types of supported optional fields.
+- Discovery counts exact, regular `SKILL.md` entries and aborts if it cannot
+  inspect the root or enumerate a traversed directory. Invalid YAML values are
+  reported for the affected file without stopping discovery of other candidates.
 - Successful lint results expose an immutable publication snapshot; failed lint
   results expose no partial snapshot.
-- Standalone lint, publisher prechecks, and contribution validation reuse the same
-  linter application boundary.
+- Standalone lint and publisher prechecks use the catalog API; install and sync
+  use the single-file API. The current contribution flow lints separately before
+  invoking the publisher, whose precheck lints again. The one-pass requirement
+  belongs to [Skill Contribution R5](skill-contribution-spec.md#r5--commit-behavior).
 
 ## Scope
 
-- In scope: Explicit-root skill discovery, Agent Skills-compatible header
-  validation, deterministic diagnostics and exit behavior, and reuse of the same
-  validation application boundary by publisher and contribution workflows.
+- In scope: Explicit-root catalog discovery, the adopted Agent Skills header
+  rules, deterministic diagnostics and exit behavior, and validation APIs used
+  by publication, contribution, install, and sync.
 - Out of scope: Mutating skill files or consumer state, changing catalog path
   semantics, and accepting header fields outside the adopted Agent Skills schema.
 
@@ -64,37 +71,38 @@ protects installation and contribution.
 uv run ritebook skills lint --root <path>
 ```
 
-- Require an explicit `--root`.
-- Discover candidate skill directories using the catalog structure defined by the
-  shared catalog contract.
-- Validate every discovered `SKILL.md` against the Agent Skills-compliant header.
-- Traverse visible directories iteratively, without following symlinks and without
-  an arbitrary discovery-depth cap. Catalog depth remains a separate validation
-  rule from traversal depth.
+- Require an explicit, non-empty `--root`. An omitted or empty value fails
+  with a concise CLI error.
+- Discover candidate `SKILL.md` files, then check their catalog paths under
+  [Shared Catalog Contract R2](shared-catalog-contract-spec.md#r2--canonical-identifiers)
+  and [R3](shared-catalog-contract-spec.md#r3--catalog-structure). Report invalid
+  catalog paths without parsing their headers. Apply R2 below to the remaining
+  regular candidates.
+- Discover the literal filename `SKILL.md`, regardless of filesystem case
+  sensitivity. A differently cased filename does not count as a candidate and
+  must not produce a snapshot entry.
+- Traverse visible directories iteratively without descending into symlinked
+  child directories or imposing a discovery-depth cap. Skip hidden directories.
+  Catalog depth remains a separate validation rule from traversal depth.
 - Count every visible regular `SKILL.md` returned by raw filesystem discovery,
   including candidates that later fail catalog-path, read, parse, or header
   validation.
 - Report every visible symlinked `SKILL.md` and every visible symlinked directory
   that resolves to a `SKILL.md` candidate as a path-scoped validation issue.
-  Symlinked candidates are not followed and are not included in the regular-file
-  discovery count.
+  For a linked child directory, inspect only whether it has an immediate candidate;
+  do not enumerate its subtree. Do not read symlinked candidate headers or include
+  them in the regular-file discovery count.
 - Treat an existing, readable root with no candidates as a valid empty catalog.
-- Accept the minimal standard header containing only `name` and `description`.
-- Validate standard optional fields when present without requiring
-  Ritebook-specific metadata.
-- Accept compatible profiles and extensions only when they remain valid under the
-  canonical Agent Skills schema.
-- Emit deterministic, path-scoped validation output suitable for CI logs.
+- Report deterministic, path-scoped diagnostics under R3.
 - Exit with status code `0` only when every discovered skill is valid.
-- Exit non-zero when a skill is invalid or the skills root cannot be inspected.
-- Do not write or update `ritebook-index.json` or consumer state.
-- Expose the same validation behavior to the publisher so lint and publication
+- Exit non-zero when a skill is invalid or discovery cannot be completed.
+- Expose the same validation to the publisher through R4 so lint and publication
   rules cannot drift.
 
 ### R2 — Skill header contract
 
-Every discovered `SKILL.md` must begin with YAML frontmatter. The minimal Agent
-Skills-compliant header is:
+A `SKILL.md` submitted for header validation must begin with YAML frontmatter.
+The minimal accepted header is:
 
 ```yaml
 ---
@@ -131,12 +139,10 @@ Validation requirements:
   resolution is prohibited.
 - Only `name`, `description`, `license`, `compatibility`, `metadata`, and
   `allowed-tools` are accepted as top-level frontmatter fields.
-- `name` is required and is a non-empty string of at most 64 characters.
-- `name` contains only lowercase alphanumeric characters and hyphens, does not
-  start or end with a hyphen, does not contain consecutive hyphens, and matches
-  the parent skill directory name.
-- The shared catalog contract separately requires Ritebook catalog path segments
-  to be canonical ASCII identifiers.
+- `name` is required and is a string of 1–64 lowercase ASCII letters, digits,
+  or hyphens. It must not start or end with a hyphen or contain consecutive
+  hyphens. It must match the directory name in catalog lint or the supplied
+  expected name in the single-file API, without trimming or normalization.
 - `description` is required and is a non-whitespace string of at most 1024
   characters after trimming leading and trailing whitespace.
 - Describing both what the skill does and when to use it is authoring guidance,
@@ -145,9 +151,10 @@ Validation requirements:
   Ordinary Unicode scalar text remains valid and is preserved.
 - `license` is optional. When present, it is a string naming the license or a
   bundled license file.
-- `compatibility` is optional. When present, it is a non-empty string of at most
-  500 characters. Whether it describes meaningful environment requirements is
-  authoring guidance, not a deterministic validity rule.
+- `compatibility` is optional. When present, it is a non-blank string of at most
+  500 characters, including leading and trailing whitespace. Whether it describes
+  meaningful environment requirements is authoring guidance, not a deterministic
+  validity rule.
 - `metadata` is optional. When present, it is a flat string-to-string mapping.
   Numeric, boolean, null, sequence, and nested mapping values are invalid.
 - Compatible local metadata keys, including reasonably unique or namespaced keys,
@@ -173,15 +180,17 @@ Validation requirements:
 
 - Validation output identifies the skill file path and violated rule without
   printing the file contents.
-- Multiple findings are ordered deterministically.
+- Order multiple findings by skill file path, then by message.
 - The path and message form the stable diagnostic contract. Ritebook promises no
   diagnostic codes beyond those in the application result.
 - Control characters reaching the CLI are rendered as visible, deterministic
   ASCII escapes such as `\\n`, `\\t`, or `\\x1b`.
 - Missing or unreadable roots and malformed frontmatter produce concise
   user-facing errors at the adapter boundary.
-- Malformed YAML produces the exact path-scoped message
-  `frontmatter must be valid YAML.`.
+- Malformed YAML, including invalid values for explicit YAML types, produces the
+  exact path-scoped message `frontmatter must be valid YAML.` in both validation
+  APIs. Do not expose parser exception text or abort catalog validation of other
+  candidates on an individual file's parse failure.
 - Duplicate YAML mapping keys produce the exact path-scoped message
   `frontmatter must not contain duplicate mapping keys.`.
 - Frontmatter over the byte bound produces the exact path-scoped message
@@ -214,62 +223,13 @@ conventional-commits/SKILL.md: metadata values must be strings.
 - Publisher prechecks may map this application snapshot to publisher-owned DTOs,
   but must not rediscover files or reparse frontmatter.
 - The linter publishes a single-file application API that accepts one explicit
-  `SKILL.md` path and expected name, applies the same parsing and portable-header
+  `SKILL.md` path and expected name, applies the same parsing and R2 header
   rules, and returns either deterministic issues or the validated name and
-  normalized description. It does not apply catalog discovery or path-depth rules.
-
-## Implementation and Verification Evidence
-
-### Commands and validation
-
-- Focused tests: `PYTEST_ADDOPTS='tests/unit/features/skill_linter tests/integration/features/skill_linter tests/integration/adapters/outbound tests/unit/adapters/inbound/cli/test_adapter.py' make test`
-- Quality gate: `make quality`
-- Manual verification: `uv run ritebook skills lint --root <path>`
-
-### Project structure
-
-- `src/ritebook/features/skill_linter/application/`: validation use cases, DTOs, ports,
-  and application errors.
-- `src/ritebook/features/skill_linter/adapters/inbound/`: CLI integration.
-- `src/ritebook/features/skill_linter/adapters/outbound/`: discovery and frontmatter
-  adapters.
-- `tests/unit/features/skill_linter/`: application and publisher precheck tests.
-- `tests/integration/features/skill_linter/` and `tests/integration/adapters/outbound/`:
-  linter and shared filesystem discovery and frontmatter tests.
-- `tests/unit/adapters/inbound/cli/test_adapter.py`: CLI argument mapping, exit codes, and diagnostics.
-- `LintSkillsResult.discovered_skill_count` is the raw discovery count.
-  `SkillValidationReport.validated_skill_count` remains the parsed-header count
-  passed to field validation. `LintSkillsResult.validated_skills` is populated
-  only on complete success, and publisher prechecks map the raw count and exact
-  snapshot to their publisher-owned result.
-
-### Conventions
-
-- Keep filesystem and YAML parsing in outbound adapters and CLI rendering in the
-  inbound adapter.
-- Render diagnostics deterministically without raw skill-file contents or terminal
-  control bytes.
-
-### Testing strategy
-
-- Application tests cover the minimal two-field header, every supported optional
-  field, missing or malformed frontmatter, unexpected top-level fields, invalid
-  names, name/path mismatches, whitespace-only and overlong descriptions,
-  overlong compatibility text, non-string metadata keys or values, nested legacy
-  metadata, successful snapshots, snapshot suppression on failure, deterministic
-  finding order, and adapter failures.
-- Adapter tests cover root and collection child discovery, ignored non-skill
-  directories, arbitrarily deep iterative traversal, over-deep catalog paths,
-  mixed nodes, hidden directories, visible symlink candidates, unreadable paths,
-  duplicate keys, the 65,536-byte boundary, and path-scoped parse failures.
-- CLI tests cover argument mapping, success and failure exit behavior, visible
-  control-character escapes, and concise diagnostics.
-- Tests use temporary directories without depending on global state or network
-  access.
+  normalized description. It does not discover candidates, validate catalog
+  paths, or establish source provenance. [Skill Installation R1](skill-installation-spec.md#r1--exact-direct-installation)
+  owns selection of the committed file and comparison with the verified index.
 
 ## Constraints and Execution Boundaries
-
-### Binding constraints
 
 - Keep YAML parsing and filesystem traversal in adapters.
 - Keep validation orchestration independent of the publisher and CLI.
@@ -279,47 +239,89 @@ conventional-commits/SKILL.md: metadata values must be strings.
   not include filesystem paths or parser-specific objects in that boundary.
 - Do not mutate skill files, publisher indexes, registry state, or install state.
 - Do not log or print raw skill contents.
-- Changes to catalog depth, identifiers, or path semantics belong in the shared
-  catalog contract.
-
-### Changes requiring specification approval
-
-- Expanding the accepted header beyond fields defined by the Agent Skills
-  specification or changing the catalog path model.
-- Adding mutation behavior to the validation-only workflow.
-
-### Exclusions and prohibited behavior
-
-- Mutate skill files, publisher indexes, registry state, or install state.
-- Log or print raw skill contents.
+- Changes to the adopted header rules go through R2. Changes to catalog depth,
+  identifiers, or path semantics belong in the Shared Catalog Contract.
 
 ## Acceptance Checks
 
 | ID | Requirement | Conditions and action | Expected observable result | Verification method |
 | --- | --- | --- | --- | --- |
-| AC1 | R1 | Run `skills lint` with a valid, empty, invalid, deeply nested, symlink-containing, or unreadable root. | Regular candidates are counted, empty roots succeed, traversal has no recursion cap, visible candidate symlinks fail without being followed, invalid candidates or root inspection failures exit non-zero, and no publisher or consumer state is written. | Application, discovery-adapter, and CLI tests. |
-| AC2 | R2 | Validate minimal headers, supported optional fields, flat string metadata, duplicate keys, exact and over-limit frontmatter, malformed values, whitespace-padded descriptions, surrogate values, and catalog/path mismatches. | Agent Skills-compatible values pass; descriptions are trimmed before length and snapshot use; 65,536-byte frontmatter passes; over-limit, duplicate, unsupported, malformed, nested, surrogate, or mismatched values fail with path-scoped findings. | Header-validator and frontmatter-adapter tests. |
-| AC3 | R3 | Render multiple validation, parse, read, UTF-8, symlink, and control-character failures. | Findings use stable path/message ordering, controls are visible ASCII escapes, ordinary Unicode is preserved, and raw skill contents are not emitted. | Application ordering and CLI rendering tests. |
+| AC1 | R1 | Run lint against valid and empty catalogs, a case-variant filename, invalid paths, deep trees, and symlinked candidates. Try an empty `--root` value and missing or unreadable root directories. | Valid and empty catalogs succeed. Count only regular `SKILL.md` candidates, even on a case-insensitive filesystem; reject invalid paths before reading headers; traverse without a discovery-depth cap; report linked candidates without reading their headers. Invalid input or incomplete discovery exits non-zero without a traceback. Write no publisher or consumer state. | Application, discovery-adapter, and CLI tests. |
+| AC2 | R2 | Validate minimal and optional headers, name format and expected-name matching, description normalization, duplicate keys, flat metadata, and the frontmatter byte boundary. | R2-valid values pass, including otherwise valid 65,536-byte frontmatter. Invalid names, malformed or over-limit frontmatter, duplicate keys, unsupported fields, non-string metadata values, and forbidden code points in normalized descriptions produce path-scoped findings. | Header-validator and frontmatter-adapter tests. |
+| AC3 | R3 | Render multiple failures in one catalog, including invalid YAML syntax and a typed YAML value the loader cannot construct. Exercise read, UTF-8, symlink, and control-character failures and run lint on a valid catalog. | One file's parse failure does not hide other candidate findings. Failures use the exact R3 messages where applicable and stable path/message ordering. Controls appear as visible ASCII escapes, ordinary Unicode is preserved, and raw contents are not emitted. Success reports `Checked N skill(s)` using the raw discovery count. | Application ordering, discovery-adapter, and CLI rendering tests. |
 | AC4 | R4 | Lint a valid, invalid, or empty catalog and pass the result through the publisher precheck. | Successful regular candidates produce the exact deterministic snapshot, failures produce no partial snapshot, empty catalogs produce an empty snapshot, and no second discovery or parse occurs. | Linter application, precheck adapter, and publisher application tests. |
-| AC5 | R1-R4 | Publisher or contribution validation receives linter failure. | The same validation rules apply and the caller cannot publish or commit invalid skill content. | Publisher and contribution adapter tests. |
-| AC6 | R1-R4 | Execute the focused linter tests. | Application, adapter, and CLI behaviors represented by this specification pass without live network or global-state dependencies. | Run the [focused tests](#commands-and-validation). |
-| AC7 | R2-R4 | Validate one explicit committed `SKILL.md` through the application API. | The result uses the same header parser, name checks, normalized description, and deterministic issues as catalog linting without running catalog discovery. | Single-file linter application and adapter tests. |
+| AC5 | R1-R4 | Publisher or contribution validation receives linter failure, including when discovery cannot inspect the root. | The same validation rules apply. The caller reports the failure and cannot publish or commit invalid skill content; any existing index is preserved. | Publisher and contribution adapter tests. |
+| AC7 | R2-R4 | Validate an explicit `SKILL.md` with both valid and malformed frontmatter through the single-file API. | The result uses the same header parser, name checks, and normalized description as catalog linting. For malformed input it returns deterministic path-scoped issues, not parser exceptions. It does not run catalog discovery. | Single-file application and real-parser adapter tests. |
 
 ## Assumptions
 
-- Ritebook supports Python 3.13 or newer and uses `uv` for command execution.
-- The shared catalog contract remains the source of truth for identifiers and
-  catalog paths.
-- The [Agent Skills specification](https://agentskills.io/specification) and its
-  [`skills-ref` reference validator](https://github.com/agentskills/agentskills/tree/main/skills-ref)
-  provide the external header compatibility baseline and optional comparison
-  tooling. The validator is not a runtime dependency; this specification defines
-  the deliberately adopted rules.
-- Ritebook catalog path constraints remain separate from header compatibility and
-  may be stricter where the shared catalog contract requires canonical ASCII
-  identifiers.
-- Material unresolved assumptions: None.
+None. The adopted header baseline and Ritebook's separate catalog rules are
+documented above; an upstream update does not silently change either contract.
 
 ## Open Questions
 
-None.
+- **YAML parser complexity (R2–R3):** A header that reaches the parser's recursion
+  limit produces the normal malformed YAML diagnostic. Maintainers must decide
+  whether to add a separate complexity limit and a distinct diagnostic. This
+  blocks defining limit-specific acceptance checks.
+- **Mixed-node diagnostics (R1):** Discovery reports each conflicting child but
+  still parses the parent header. Maintainers must decide whether to report and
+  exclude both sides of the conflict or explicitly attribute it only to the
+  child. This blocks the mixed-node header-skipping acceptance case, not
+  rejection of mixed catalogs under the shared contract.
+- **Optional-field checks (R2):** The validator accepts any string for `license`
+  and `allowed-tools`, including an empty license or a newline-separated tool
+  list. Maintainers must decide which structural checks Ritebook enforces and
+  which conventions remain authoring guidance. This blocks narrowing what the
+  validator accepts; it does not change the meaning of either field upstream.
+- **Delimiter line endings (R2):** LF and CRLF work; CR-only files fail at the
+  opening delimiter. Maintainers must decide whether to support CR-only input
+  or document an LF/CRLF constraint before setting a line-ending acceptance rule.
+- **Explicit symlink roots (R1):** Standalone lint currently accepts an explicitly
+  supplied root that resolves to a directory. The maintainers' decision on root
+  selection and symlinked ancestors blocks any change at that boundary, not the
+  existing rules for discovered child links.
+
+## Revision and Handoff Notes
+
+Revision `1.5` remains active. The implementation uses the existing Agent Skills
+header and catalog policies.
+
+For a linter change, verify standalone lint, the single-file API, and downstream
+snapshot use. Changing the adopted header rules requires the upstream review
+and coordinated specification and tests described in R2.
+
+**Focused verification (formerly `AC6`).** Run the
+[focused tests](#commands-and-validation) for the application, adapters, and CLI
+without live network or global-state dependencies. This is a handoff gate, not
+an acceptance check for a distinct behavior.
+
+### Implementation and Verification Evidence
+
+#### Commands and validation
+
+- Focused tests: `PYTEST_ADDOPTS='tests/unit/features/skill_linter tests/integration/features/skill_linter tests/integration/adapters/outbound tests/unit/adapters/inbound/cli/test_adapter.py tests/unit/features/publisher/application/test_publish_index.py tests/integration/features/publisher/adapters/test_publish_cli.py tests/unit/features/skill_contribution tests/unit/features/skill_installation/adapters/outbound/test_committed_skill_validator.py' make test`
+- Quality gate: `make quality`
+- Manual verification: `uv run ritebook skills lint --root <path>`
+
+- The [linter slice](../../src/ritebook/features/skill_linter/) owns validation,
+  discovery, and frontmatter parsing. Its
+  [unit tests](../../tests/unit/features/skill_linter/) exercise field rules,
+  snapshots, and the single-file API (AC2, AC4, AC7).
+- [Header adapter tests](../../tests/integration/features/skill_linter/) and
+  [shared filesystem tests](../../tests/integration/adapters/outbound/) exercise
+  exact filename discovery and typed YAML failure handling in both validation
+  APIs (AC1–AC3, AC7). The
+  [CLI adapter tests](../../tests/unit/adapters/inbound/cli/test_adapter.py)
+  cover error rendering and exit behavior, including an empty root (AC1, AC3).
+- The [publisher CLI tests](../../tests/integration/features/publisher/adapters/test_publish_cli.py)
+  verify that failed lint or a missing root preserves an existing index. The
+  [contribution tests](../../tests/unit/features/skill_contribution/)
+  verify that validation failures prevent a commit (AC5). The
+  [committed-header adapter tests](../../tests/unit/features/skill_installation/adapters/outbound/test_committed_skill_validator.py)
+  verify the adapter's single-file request, result mapping, and error translation
+  (AC7).
+- `LintSkillsResult.discovered_skill_count` is the raw discovery count;
+  `SkillValidationReport.validated_skill_count` counts parsed headers passed
+  to field validation. Publisher prechecks map the raw count and exact
+  successful `LintSkillsResult.validated_skills` snapshot to their own result.

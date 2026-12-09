@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
 import uuid
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ritebook.features.index_registry.adapters.outbound.cache_paths import (
+    is_symlink_free_under_home,
     registry_cache_root,
 )
 from ritebook.features.index_registry.application.dtos import (
@@ -18,7 +21,11 @@ from ritebook.features.index_registry.application.dtos import (
     PreparedIndexSource,
 )
 from ritebook.features.index_registry.application.errors import IndexSourceError
-from ritebook.shared_kernel import require_safe_persisted_source
+from ritebook.shared_kernel import require_canonical_git_branch, require_safe_persisted_source
+from ritebook.shared_kernel.git_sources import require_portable_git_url
+
+if TYPE_CHECKING:
+    from ritebook.features.index_registry.application.dtos import DeclaredIndex, RegisteredIndex
 
 GitRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[bytes]]
 
@@ -141,6 +148,91 @@ class GitSourceAdapter:
             msg = "unable to discard managed Git source"
             raise IndexSourceError(msg) from err
 
+    def prepare_declared(
+        self,
+        declaration: DeclaredIndex,
+        registry_path: str,
+    ) -> PreparedIndexSource:
+        """Fetch only the selected branch into a project-owned clone."""
+        source = declaration.source
+        clone = _project_clone_path(source, registry_path)
+        branch = declaration.branch or self._remote_default_branch(source)
+        created = not clone.exists()
+        try:
+            if created:
+                clone.parent.mkdir(parents=True, exist_ok=True)
+                self._run(["git", "clone", "--no-checkout", "--no-tags", "--", source, str(clone)])
+            self._refresh_clone(clone, branch, source=source)
+            revision, content = self._capture_candidate(clone, _remote_tracking_ref(branch))
+        except (IndexSourceError, OSError) as err:
+            if created:
+                with suppress(OSError):
+                    _discard_managed_clone(clone, source, None, registry_path)
+            msg = "unable to read the selected project Git branch"
+            raise IndexSourceError(msg) from err
+        return PreparedIndexSource(
+            source=source,
+            source_type=IndexSourceType.GIT_URL,
+            repository_path=str(clone),
+            source_revision=revision,
+            source_branch=branch,
+            index_content=content,
+            source_cache_path=str(clone),
+        )
+
+    def verify_bound_commit(self, index: RegisteredIndex, *, project_registry_path: str | None) -> None:
+        """Verify the exact committed index, fetching only its recorded object if needed."""
+        path = index.source_cache_path
+        if project_registry_path is not None and path != str(_project_clone_path(index.source, project_registry_path)):
+            msg = "project binding does not refer to its managed Git clone"
+            raise IndexSourceError(msg)
+        if path is None or not Path(path).is_dir():
+            msg = "bound source repository is unavailable"
+            raise IndexSourceError(msg)
+        command = ["git", "-C", path, "cat-file", "-t", index.source_revision]
+        try:
+            current = self._runner(command)
+            if current.returncode != 0:
+                require_portable_git_url(index.source)
+                self._run(
+                    [
+                        "git",
+                        "-C",
+                        path,
+                        "fetch",
+                        "--no-tags",
+                        "--no-write-fetch-head",
+                        "--no-recurse-submodules",
+                        "--",
+                        index.source,
+                        index.source_revision,
+                    ],
+                )
+                current = self._run(command)
+        except (IndexSourceError, ValueError, OSError) as err:
+            msg = "unable to retrieve the exact bound Git commit"
+            raise IndexSourceError(msg) from err
+        if current.stdout != b"commit\n":
+            msg = "bound Git object is not a commit"
+            raise IndexSourceError(msg)
+        _, content = self._capture_candidate(Path(path), index.source_revision)
+        if f"sha256:{hashlib.sha256(content).hexdigest()}" != index.index_digest:
+            msg = "bound commit's index does not match the recorded digest"
+            raise IndexSourceError(msg)
+
+    def _remote_default_branch(self, source: str) -> str:
+        """Discover the current remote default without trusting an old clone ref."""
+        output = self._run(["git", "ls-remote", "--symref", "--", source, "HEAD"]).stdout
+        for line in output.splitlines():
+            if line.startswith(b"ref: ") and line.endswith(b"\tHEAD"):
+                try:
+                    ref = line.removeprefix(b"ref: ").removesuffix(b"\tHEAD").decode("utf-8")
+                    return require_canonical_git_branch(ref, field_name="Remote default branch")
+                except ValueError:
+                    break
+        msg = "git source default branch is unavailable"
+        raise IndexSourceError(msg)
+
     def _local_source(
         self,
         source_path: Path,
@@ -181,7 +273,7 @@ class GitSourceAdapter:
         clone_path.parent.mkdir(parents=True, exist_ok=True)
         self._run(["git", "clone", "--", source, str(clone_path)])
 
-    def _refresh_clone(self, clone_path: Path, source_branch: str) -> None:
+    def _refresh_clone(self, clone_path: Path, source_branch: str, *, source: str = "origin") -> None:
         branch_name = source_branch.removeprefix("refs/heads/")
         self._run(
             [
@@ -191,7 +283,7 @@ class GitSourceAdapter:
                 "fetch",
                 "--prune",
                 "--tags",
-                "origin",
+                source,
                 f"+{source_branch}:refs/remotes/origin/{branch_name}",
             ],
         )
@@ -294,6 +386,14 @@ def _managed_clone_path(
     return registry_cache_root(cache_root, registry_path) / "git" / digest
 
 
+def _project_clone_path(source: str, registry_path: str) -> Path:
+    path = _managed_clone_path(source, None, registry_path)
+    if not is_symlink_free_under_home(path / ".git") or (path.exists() and not (path / ".git").is_dir()):
+        msg = "managed project Git clone path is unsafe or is not a clone"
+        raise IndexSourceError(msg)
+    return path
+
+
 def _fresh_managed_clone_path(
     source: str,
     cache_root: str | None,
@@ -337,4 +437,6 @@ def _run_git(command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
         command,
         check=False,
         capture_output=True,
+        stdin=subprocess.DEVNULL,
+        env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0"},
     )

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import secrets
+import stat
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -17,11 +19,20 @@ from ritebook.features.skill_installation.adapters.outbound.safe_filesystem impo
     require_directory_identity,
     sync_directory_descriptor,
 )
-from ritebook.features.skill_installation.adapters.outbound.tree_digest import canonical_tree_digest_at
-from ritebook.features.skill_installation.application.errors import InstallationPersistenceError, UnsafeInstallPathError
+from ritebook.features.skill_installation.adapters.outbound.tree_digest import (
+    canonical_tree_digest,
+    canonical_tree_digest_at,
+)
+from ritebook.features.skill_installation.application.errors import (
+    InstallationPersistenceError,
+    LockfileReconciliationError,
+    UnsafeInstallPathError,
+)
 
 if TYPE_CHECKING:
-    from ritebook.features.skill_installation.application.dtos import GeneratedStateFile
+    from collections.abc import Callable
+
+    from ritebook.features.skill_installation.application.dtos import GeneratedStateFile, InstalledTreeCheck
 
 
 class FilesystemSyncWriterAdapter:
@@ -63,6 +74,29 @@ class FilesystemSyncWriterAdapter:
         except OSError as err:
             msg = f"unable to write sync lockfile: {path}"
             raise InstallationPersistenceError(msg) from err
+
+    def write_reconciled_lockfile(
+        self,
+        candidate: GeneratedStateFile,
+        targets: tuple[InstalledTreeCheck, ...],
+    ) -> None:
+        """Replace one inspected lockfile with no target or ownership-state writes."""
+        expected_digest = candidate.expected_digest
+        if expected_digest is None or not targets:
+            msg = "an exact lockfile snapshot and installed tree checks are required"
+            raise LockfileReconciliationError(msg)
+        path = absolute_path(Path(candidate.path))
+        try:
+            with open_verified_directory(path.parent, create=False, label=f"lockfile parent for {path}") as parent_fd:
+                _write_lockfile(
+                    path,
+                    parent_fd,
+                    candidate,
+                    before_replace=lambda: _recheck_reconciliation(path, parent_fd, expected_digest, targets),
+                )
+        except (OSError, UnsafeInstallPathError) as err:
+            msg = "could not stage the replacement safely; inspect the lockfile and retry"
+            raise LockfileReconciliationError(msg) from err
 
 
 def _revalidate_target(target: Path, parent_fd: int, expected: str | None) -> None:
@@ -129,7 +163,13 @@ def _remove_backup(backup: Path, parent_fd: int) -> None:
         sync_directory_descriptor(parent_fd)
 
 
-def _write_lockfile(path: Path, parent_fd: int, candidate: GeneratedStateFile) -> None:
+def _write_lockfile(
+    path: Path,
+    parent_fd: int,
+    candidate: GeneratedStateFile,
+    *,
+    before_replace: Callable[[], None] | None = None,
+) -> None:
     temporary_name = f".{path.name}.{secrets.token_hex(16)}.tmp"
     temporary = path.with_name(temporary_name)
     # Create relative to the verified directory so an ancestor swap cannot redirect I/O.
@@ -140,17 +180,32 @@ def _write_lockfile(path: Path, parent_fd: int, candidate: GeneratedStateFile) -
         dir_fd=parent_fd,
     )
     failure: BaseException | None = None
+    replaced = False
     try:
         with os.fdopen(descriptor, "wb") as file:
             file.write(candidate.content)
             file.flush()
             os.fsync(file.fileno())
+        if before_replace is not None:
+            before_replace()
         require_directory_identity(path.parent, parent_fd)
         rename_entry(parent_fd, temporary_name, parent_fd, path.name)
-        sync_directory_descriptor(parent_fd)
+        replaced = True
+        if before_replace is None:
+            sync_directory_descriptor(parent_fd)
+        else:
+            os.fsync(parent_fd)
         require_directory_identity(path.parent, parent_fd)
     except BaseException as err:
         failure = err
+        is_write_failure = isinstance(err, (OSError, UnsafeInstallPathError, InstallationPersistenceError))
+        if before_replace is not None and is_write_failure:
+            detail = (
+                str(err)
+                if isinstance(err, InstallationPersistenceError)
+                else "could not complete the lockfile write safely; inspect the lockfile before retrying"
+            )
+            raise LockfileReconciliationError(detail, replacement_visible=replaced) from err
         raise
     finally:
         try:
@@ -164,4 +219,46 @@ def _write_lockfile(path: Path, parent_fd: int, candidate: GeneratedStateFile) -
             if failure is not None and not isinstance(failure, Exception):
                 failure.add_note(msg)
                 raise failure from err
+            if before_replace is not None:
+                raise LockfileReconciliationError(msg, replacement_visible=replaced) from (failure or err)
             raise InstallationPersistenceError(msg) from (failure or err)
+
+
+def _recheck_reconciliation(
+    path: Path,
+    parent_fd: int,
+    expected_digest: str,
+    targets: tuple[InstalledTreeCheck, ...],
+) -> None:
+    for target in targets:
+        try:
+            actual_digest = canonical_tree_digest(Path(target.canonical_target))
+        except UnsafeInstallPathError as err:
+            msg = "installed target changed or is no longer safe to inspect"
+            raise InstallationPersistenceError(msg) from err
+        if actual_digest != target.installed_tree_digest:
+            msg = "installed target changed since it matched the upstream skill"
+            raise InstallationPersistenceError(msg)
+
+    msg = "lockfile changed since it was read; review the current state and retry"
+    try:
+        if _lockfile_digest(path.name, parent_fd) != expected_digest:
+            raise InstallationPersistenceError(msg)
+    except OSError as err:
+        raise InstallationPersistenceError(msg) from err
+
+
+def _lockfile_digest(name: str, parent_fd: int) -> str:
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    with os.fdopen(os.open(name, flags, dir_fd=parent_fd), "rb") as file:
+        inspected = os.fstat(file.fileno())
+        current = entry_metadata(parent_fd, name)
+        if not stat.S_ISREG(inspected.st_mode) or current is None or not os.path.samestat(inspected, current):
+            msg = "lockfile changed or is no longer a regular file"
+            raise InstallationPersistenceError(msg)
+        digest = hashlib.file_digest(file, "sha256")
+        visible = entry_metadata(parent_fd, name)
+        if visible is None or not os.path.samestat(inspected, visible):
+            msg = "lockfile changed since it was read"
+            raise InstallationPersistenceError(msg)
+    return f"sha256:{digest.hexdigest()}"

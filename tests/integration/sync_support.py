@@ -69,7 +69,12 @@ class SyncProject:
         self.upstream.commit_all("Advance verified skill content")
 
 
-def create_sync_project(tmp_path: Path, git_repository: GitRepositoryFactory) -> SyncProject:
+def create_sync_project(
+    tmp_path: Path,
+    git_repository: GitRepositoryFactory,
+    *,
+    register: bool = True,
+) -> SyncProject:
     home = tmp_path / "home"
     home.mkdir()
     environment = os.environ.copy()
@@ -103,8 +108,9 @@ def create_sync_project(tmp_path: Path, git_repository: GitRepositoryFactory) ->
     )
     assert published.returncode == 0, published.stderr
     upstream.commit_all("Publish verified skill index")
-    registered = project.cli(
-        "indexes", "add", "--source", upstream.path.as_uri(), "--registry-path", str(project.registry)
-    )
-    assert registered.returncode == 0, registered.stderr
+    if register:
+        registered = project.cli(
+            "indexes", "add", "--source", upstream.path.as_uri(), "--registry-path", str(project.registry)
+        )
+        assert registered.returncode == 0, registered.stderr
     return project

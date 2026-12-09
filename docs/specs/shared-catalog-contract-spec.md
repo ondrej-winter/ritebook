@@ -3,10 +3,12 @@
 ## Status
 
 - State: Active
-- Revision: 1.2
-- Acceptance basis: Existing active catalog, provenance, and trust contract.
+- Revision: 1.3
+- Acceptance basis: Active revision 1.2 plus explicit user approval of strict
+  path ordering and bounded decoding with an entry-count check before catalog use.
+- Accepted by / on: User / 2026-12-08 (revision 1.3).
 - Owner: Ritebook maintainers
-- Last reviewed: 2026-10-16
+- Last reviewed: 2026-12-09
 - Implementation state: Implemented
 - Dependencies: None
 
@@ -138,7 +140,9 @@ Field requirements:
 - `generated_at` is a real canonical UTC RFC 3339 timestamp ending in `Z`.
 - `skills_root` is a safe normalized POSIX path relative to the repository root;
   `.` identifies the repository root itself.
-- `skills` is a deterministically sorted array.
+- `skills` is an array sorted in ascending lexicographic order by the full
+  `skills[].path` string. Publishers emit this order. Consumers reject unsorted
+  arrays and advise republishing; they do not sort incoming entries to accept them.
 - `skills[].name` is the skill directory name.
 - `skills[].path` is the catalog skill path and satisfies the shared catalog
   structure rules.
@@ -154,14 +158,16 @@ skill object contains exactly `name`, `path`, `skill_file`, and `description`.
 Publisher and consumer readers reject missing, unknown, malformed, unsafe,
 duplicate, over-deep, or mixed-node schema-v1 data before using it.
 
-Before constructing a JSON object graph, consumers apply a bounded strict preflight:
+Consumers validate inputs in three stages:
 
-- the exact input is non-empty UTF-8 without a byte-order mark;
-- non-standard `NaN`, `Infinity`, and `-Infinity` constants are invalid;
-- duplicate object member names are invalid; and
-- input is at most 16 MiB (16,777,216 bytes);
-- JSON object/array nesting depth is at most 32; and
-- `skills` contains at most 10,000 entries.
+1. Before constructing JSON objects or arrays, require non-empty UTF-8 without
+   a byte-order mark, at most 16 MiB (16,777,216 bytes), and object/array nesting
+   depth at most 32.
+2. During JSON decoding, reject malformed JSON, duplicate object member names,
+   and non-standard `NaN`, `Infinity`, and `-Infinity` constants.
+3. After decoding, require `skills` to be an array of at most 10,000 entries
+   before constructing typed skill entries. Validate all catalog semantics
+   before using the catalog.
 
 `skills_root` is `.` or a normalized portable relative POSIX path. Portable path
 segments reject empty, current, parent, control, surrogate, Windows-reserved,
@@ -188,10 +194,10 @@ and diagnostics must state each field's semantic role.
 ### R6 — Source provenance contract
 
 - A consumer binding includes a validated `source` locator and `source_type`,
-  full Git commit object ID in `source_revision`, exact-index SHA-256 digest in
-  `index_digest`, and canonical `refs/heads/...` retrieval branch in
-  `source_branch`. The branch and locator retrieve content; the commit and digest
-  identify the validated repository state and artifact.
+  full Git commit object ID in `source_revision`, exact-index SHA-256 digest
+  (`sha256:<lowercase-hex>`) in `index_digest`, and canonical `refs/heads/...`
+  retrieval branch in `source_branch`. The branch and locator retrieve content;
+  the commit and digest identify the validated repository state and artifact.
 - The digest covers the exact root `ritebook-index.json` bytes at the bound
   commit. A working-tree `HEAD`, branch, tag, timestamp, or source path cannot
   substitute for that binding.
@@ -231,35 +237,6 @@ and diagnostics must state each field's semantic role.
 - Each mutating feature's specification must define its symlink, atomic-write,
   rollback, and recovery semantics.
 
-## Implementation and Verification Evidence
-
-### Commands and validation
-
-- Focused tests: `PYTEST_ADDOPTS='tests/unit/shared_kernel tests/unit/features/index_registry tests/integration/features/index_registry' make test`
-- Quality gate: `make quality`
-- Manual verification: inspect a generated schema-v1 `ritebook-index.json` and
-  verify consumers reject invalid catalog paths and provenance.
-
-### Project structure
-
-- Spec: `docs/specs/shared-catalog-contract-spec.md`
-- `src/ritebook/shared_kernel/`: shared pure identifiers, catalog paths, and
-  source-safety concepts.
-- `tests/unit/shared_kernel/`: shared-contract unit coverage.
-- Consuming feature slices: enforce their workflow-specific boundaries.
-
-### Conventions
-
-- Use exact terms defined by this contract rather than overloaded aliases.
-- Keep transport, filesystem, Git, and persistence concerns in owning adapters.
-
-### Testing strategy
-
-- Shared-kernel tests cover identifiers, catalog paths, and unsafe-input handling.
-- Publisher and consumer adapter tests verify schema-v1 parsing and provenance at
-  their boundaries.
-- E2E tests verify the binding survives the publisher-to-consumer workflow.
-
 ## Constraints and Execution Boundaries
 
 ### Binding constraints
@@ -278,30 +255,52 @@ and diagnostics must state each field's semantic role.
 - Adding a shared concept that fewer than two feature slices consume.
 - Changing schema-v1 compatibility or the provenance binding.
 
-### Exclusions and prohibited behavior
-
-- Let the shared contract become a generic architecture, tooling, or CLI policy
-  catch-all.
-- Treat mutable source state as a substitute for required provenance.
-
 ## Acceptance Checks
 
 | ID | Requirement | Conditions and action | Expected observable result | Verification method |
 | --- | --- | --- | --- | --- |
 | AC1 | R1 | Publisher and consumer features exchange catalog identifiers and references. | Published names, local aliases, catalog paths, selectors, and repository-relative paths retain the distinct meanings defined by this specification. | Shared-kernel and consuming-slice contract tests. |
 | AC2 | R2 | A boundary receives valid and invalid identifier values. | Canonical identifiers are accepted; invalid length, character, edge-hyphen, or consecutive-hyphen forms are rejected before application orchestration. | Shared-kernel identifier tests and adapter tests. |
-| AC3 | R3 | A catalog contains root skills, collection children, duplicates at distinct paths, mixed nodes, or over-deep candidates. | Only valid one- or two-segment catalog paths are accepted; valid duplicate names remain distinct by path; mixed and over-deep structures fail deterministically. | Catalog-path unit tests and publisher/consumer adapter tests. |
-| AC4 | R4 | A publisher index is generated or read by a schema-v1 consumer. | Closed object shapes and deterministic ordering are preserved, while missing, unknown, malformed, unsafe, duplicate, over-deep, or mixed-node data is rejected before use. Exact bytes receive strict preflight before semantic use. | Shared strict-reader tests, publisher JSON tests, and consumer index-reader tests. |
+| AC3 | R3 | Validate root skills, collection children, duplicates at distinct paths, a `SKILL.md` at `skills_root`, mixed nodes, and over-deep candidates. | Valid one- or two-segment paths are accepted and ordered by path; matching names at distinct paths remain separate; zero-segment, mixed, and over-deep candidates fail. | Catalog-path unit tests and publisher/consumer adapter tests. |
+| AC4 | R4 | Generate a schema-v1 index. Exercise byte and nesting limits at the JSON reader, and catalog semantics, path order, and entry-count limits at the schema reader. | Generated output has closed object shapes, a canonical UTC timestamp, coherent paths, trimmed descriptions, and ascending path order. Each limit permits its exact boundary and rejects inputs above it. Consumers reject malformed JSON, invalid UTF-8, BOM, duplicate members, non-standard constants, and invalid catalog fields before use. An otherwise-valid unsorted catalog is rejected with republish guidance. | Shared strict-reader and schema tests, publisher JSON tests, and consumer index-reader tests. |
 | AC5 | R5 | Schema-v1 compatibility-sensitive fields and CLI options are rendered or consumed. | Each field retains its documented semantic role, and no rename occurs without a versioned migration. | Schema and CLI contract review plus focused tests. |
-| AC6 | R6 | Registry, installation, or contribution code trusts cached or committed index data. | The exact bytes are bound to and verified against both a full Git commit and SHA-256 digest; mutable source state is never substituted. | Provenance unit tests and publisher-to-consumer E2E coverage. |
+| AC6 | R6 | Carry a valid binding from registration to installation and contribution. Try missing provenance, altered cached bytes, and an unavailable or mismatched bound commit while a current ref is available. | The exact committed bytes and full commit remain the binding across state. Cached bytes are checked before decoding; invalid or missing provenance prevents use, with recovery guidance rather than a fallback to the current ref. | Provenance, reader, and source-adapter tests plus installed-wheel workflows. |
 | AC7 | R7 | Untrusted paths, metadata, diagnostics, or mutating workflows cross a boundary. | Unsafe paths and controls are rejected or visibly escaped, ordinary Unicode is preserved, secrets and raw contents are not exposed, and each mutating feature supplies its own recovery contract. | Shared safety tests, adapter tests, and manual diagnostic review. |
 
 ## Assumptions
 
-- Schema version `1` remains the supported publisher-index compatibility target.
-- Git-backed sources remain the supported provenance model for consumer workflows.
-- Material unresolved assumptions: None.
+None. Schema-v1 compatibility and Git-backed provenance are requirements.
 
 ## Open Questions
 
 None.
+
+## Revision and Handoff Notes
+
+Revision 1.2's strict portable schema-v1 decision was approved by the user on
+2026-10-07. Revision 1.3 enforces the existing publisher ordering on consumers
+and clarifies the validation stages. `schema_version` remains `1`: already
+canonical artifacts need no migration. If an unsorted index was previously
+accepted, republish and commit the sorted index at the source, then refresh the
+registered alias. Do not rewrite the cached artifact or its recorded digest in
+place. R4 and R6 are the canonical targets for links to the index format and its
+consumer provenance binding.
+
+For a shared-contract change, check publishers and consumers together. A schema
+change requires the version and compatibility decision specified above.
+
+### Implementation and Verification Evidence
+
+#### Commands and validation
+
+- Focused tests: `PYTEST_ADDOPTS='tests/unit/shared_kernel tests/unit/features/index_registry tests/integration/features/index_registry' make test`
+- Quality gate: `make quality`
+- Manual verification: inspect a generated schema-v1 `ritebook-index.json` and
+  verify consumers reject invalid catalog paths and provenance.
+
+The [shared kernel](../../src/ritebook/shared_kernel/) owns the pure rules and
+[their unit tests](../../tests/unit/shared_kernel/), including rejection without
+echoing malformed schema values. The owning workflow specs link to their
+adapter checks; the
+[installed-wheel provenance scenarios](../../tests/e2e/test_installation_provenance_workflow.py)
+exercise the binding across features.

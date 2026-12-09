@@ -4,6 +4,8 @@ from io import StringIO
 from pathlib import Path
 from typing import TextIO
 
+import pytest
+
 from ritebook import __version__
 from ritebook.adapters.inbound.cli import run as run_cli
 from ritebook.features.index_registry.application.dtos import (
@@ -24,13 +26,14 @@ from ritebook.features.index_registry.application.errors import (
     InvalidPublishedIndexError,
     UnknownIndexNameError,
 )
+from ritebook.features.publisher.adapters.inbound.cli import commands as publisher_commands
 from ritebook.features.publisher.application.dtos import (
     PublishIndexCommand,
     PublishIndexResult,
     PublishIndexValidationError,
     SkillPrecheckIssue,
 )
-from ritebook.features.publisher.application.errors import PublishIndexDiscoveryError
+from ritebook.features.publisher.application.errors import PublishIndexDiscoveryError, PublishIndexWriteError
 from ritebook.features.skill_contribution.application.dtos import (
     PreparedContribution,
     PublishSkillChangeCommand,
@@ -63,6 +66,12 @@ from ritebook.features.skill_linter.application.dtos import (
 from ritebook.features.skill_linter.application.errors import LintSkillsDiscoveryError
 
 ARGPARSE_USAGE_ERROR = 2
+
+
+@pytest.fixture(autouse=True)
+def isolate_publisher_git_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep these argument and dispatch tests independent of the host checkout."""
+    monkeypatch.setattr(publisher_commands, "_require_worktree_root", lambda _directory: None)
 
 
 def run(
@@ -984,6 +993,26 @@ def test_publish_index_requires_index_name_with_argparse_error() -> None:
     assert "--name" in stderr.getvalue()
 
 
+def test_publish_index_rejects_repeated_skills_root_before_dispatch() -> None:
+    publisher = FakePublisher()
+    stdout = StringIO()
+    stderr = StringIO()
+
+    exit_code = run(
+        ["indexes", "publish", "--skills-root", "first", "--skills-root=second", "--name", "company-skills"],
+        linter=FakeLinter(),
+        publisher=publisher,
+        stdout=stdout,
+        stderr=stderr,
+    )
+
+    assert exit_code != 0
+    assert not publisher.commands
+    assert not stdout.getvalue()
+    assert "--skills-root" in stderr.getvalue()
+    assert "exactly once" in stderr.getvalue()
+
+
 def test_publish_index_translates_invalid_root_errors() -> None:
     stderr = StringIO()
 
@@ -1035,6 +1064,26 @@ def test_publish_index_prints_validation_issues_to_stderr() -> None:
 
     assert exit_code == 1
     assert stderr.getvalue() == "alpha/SKILL.md: description is required.\n"
+
+
+def test_publish_index_escapes_temporary_filename_in_cleanup_guidance() -> None:
+    stderr = StringIO()
+    publisher = FailingPublisher(
+        PublishIndexWriteError("Could not write index", temporary_filename=".index\n\x1b.tmp"),
+    )
+
+    exit_code = run(
+        ["indexes", "publish", "--skills-root", ".", "--name", "company-skills"],
+        linter=FakeLinter(),
+        publisher=publisher,
+        stdout=StringIO(),
+        stderr=stderr,
+    )
+
+    assert exit_code == 1
+    error, guidance = stderr.getvalue().splitlines()
+    assert error == "ritebook: error: Could not write index"
+    assert r"'.index\n\x1b.tmp'" in guidance
 
 
 def test_add_index_maps_arguments_to_application_command() -> None:
@@ -2217,6 +2266,60 @@ def test_lint_skills_requires_skills_root_with_argparse_error() -> None:
     assert exit_code == ARGPARSE_USAGE_ERROR
     assert "usage: ritebook skills lint" in stderr.getvalue()
     assert "the following arguments are required: --root" in stderr.getvalue()
+
+
+def test_lint_rejects_empty_root_without_calling_the_linter() -> None:
+    linter = FakeLinter()
+    stderr = StringIO()
+
+    assert (
+        run(
+            ["skills", "lint", "--root", ""],
+            linter=linter,
+            publisher=FakePublisher(),
+            stdout=StringIO(),
+            stderr=stderr,
+        )
+        == 1
+    )
+
+    assert not linter.commands
+    assert stderr.getvalue() == "ritebook: error: Lint skills root must not be empty.\n"
+
+
+def test_argument_parser_escapes_control_characters_in_unknown_arguments() -> None:
+    stderr = StringIO()
+
+    assert (
+        run(
+            ["skills", "lint", "--root", "unused", "--invalid\nargument"],
+            linter=FakeLinter(),
+            publisher=FakePublisher(),
+            stdout=StringIO(),
+            stderr=stderr,
+        )
+        == ARGPARSE_USAGE_ERROR
+    )
+
+    assert stderr.getvalue().splitlines()[-1].endswith(r"unrecognized arguments: --invalid\nargument")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["skills", "list", "--index", "BadAlias"],
+        ["indexes", "add", "--source", "unused", "--alias", "BadAlias"],
+        ["indexes", "update", "BadAlias"],
+        ["indexes", "list", "--registry-path", ""],
+    ],
+)
+def test_registry_cli_translates_command_validation_errors(argv: list[str]) -> None:
+    stderr = StringIO()
+
+    assert run(argv, linter=FakeLinter(), publisher=FakePublisher(), stdout=StringIO(), stderr=stderr) == 1
+
+    assert stderr.getvalue().startswith("ritebook: error:")
+    assert len(stderr.getvalue().splitlines()) == 1
 
 
 def test_lint_skills_prints_validation_issues_to_stderr() -> None:

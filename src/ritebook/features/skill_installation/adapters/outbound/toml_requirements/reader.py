@@ -5,16 +5,19 @@ import tomllib
 from pathlib import Path
 from typing import Any, cast
 
+from ritebook.features.index_registry.application.dtos import DeclaredIndex
 from ritebook.features.skill_installation.application.dtos import (
     SkillReference,
     SkillRequirement,
     SkillRequirements,
+    require_portable_sync_target,
 )
 from ritebook.features.skill_installation.application.errors import (
     RequirementsReadError,
 )
 
-ROOT_FIELDS = frozenset({"targets", "skills"})
+ROOT_FIELDS = frozenset({"indexes", "targets", "skills"})
+INDEX_FIELDS = frozenset({"source", "branch"})
 SKILL_FIELDS = frozenset({"name", "target", "target_path"})
 TARGET_NICKNAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -29,7 +32,35 @@ class TomlRequirementsReader:
 
         targets = _parse_targets(data.get("targets"))
         skills = _parse_skills(data.get("skills"), targets, requirements_file)
-        return SkillRequirements(targets=targets, skills=skills)
+        indexes = _parse_indexes(data.get("indexes"))
+        return SkillRequirements(targets=targets, skills=skills, indexes=indexes)
+
+
+def _parse_indexes(value: object) -> tuple[DeclaredIndex, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, dict):
+        msg = "[indexes] must be a table"
+        raise RequirementsReadError(msg)
+    indexes: list[DeclaredIndex] = []
+    for alias, entry in sorted(cast("dict[str, object]", value).items()):
+        if not isinstance(entry, dict):
+            msg = "declared index must be a table"
+            raise RequirementsReadError(msg)
+        declaration = cast("dict[str, object]", entry)
+        if declaration.keys() - INDEX_FIELDS:
+            msg = "declared index contains an unknown field"
+            raise RequirementsReadError(msg)
+        source = declaration.get("source")
+        branch = declaration.get("branch")
+        if not isinstance(source, str) or (branch is not None and not isinstance(branch, str)):
+            msg = "declared index requires a string source and accepts an optional string branch"
+            raise RequirementsReadError(msg)
+        try:
+            indexes.append(DeclaredIndex(alias=alias, source=source, branch=branch))
+        except ValueError as err:
+            raise RequirementsReadError(str(err)) from err
+    return tuple(indexes)
 
 
 def _read_toml(requirements_file: str) -> dict[str, Any]:
@@ -68,7 +99,10 @@ def _parse_targets(value: object) -> dict[str, str]:
         if not isinstance(target_path, str) or not target_path:
             msg = f"target {nickname} must be a non-empty string path"
             raise RequirementsReadError(msg)
-        targets[nickname] = target_path
+        try:
+            targets[nickname] = require_portable_sync_target(target_path)
+        except ValueError as err:
+            raise RequirementsReadError(str(err)) from err
     return targets
 
 
@@ -116,6 +150,8 @@ def _parse_skill(
         raise RequirementsReadError(msg)
 
     try:
+        if target_path is not None:
+            target_path = require_portable_sync_target(target_path)
         return SkillRequirement(name=name, target=target, target_path=target_path)
     except ValueError as err:
         raise RequirementsReadError(str(err)) from err

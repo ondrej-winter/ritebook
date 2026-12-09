@@ -178,6 +178,27 @@ def test_json_index_writer_preserves_existing_file_when_temporary_write_fails(
     assert temporary_index_paths(tmp_path) == []
 
 
+def test_json_index_writer_removes_temporary_file_if_opening_it_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    output_path = tmp_path / "ritebook-index.json"
+    output_path.write_bytes(b"old content")
+
+    def fail_open(_descriptor: int, _mode: str) -> BinaryIO:
+        msg = "open failed"
+        raise OSError(msg)
+
+    monkeypatch.setattr(writer.os, "fdopen", fail_open)
+
+    with pytest.raises(PublishIndexWriteError) as error:
+        JsonIndexWriter().write_index(empty_catalog(), str(output_path))
+
+    assert str(error.value.__cause__) == "open failed"
+    assert output_path.read_bytes() == b"old content"
+    assert temporary_index_paths(tmp_path) == []
+
+
 def test_json_index_writer_preserves_existing_file_when_sync_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -195,6 +216,33 @@ def test_json_index_writer_preserves_existing_file_when_sync_fails(
         JsonIndexWriter().write_index(empty_catalog(), str(output_path))
 
     assert output_path.read_text(encoding="utf-8") == "old content"
+    assert temporary_index_paths(tmp_path) == []
+
+
+def test_json_index_writer_preserves_existing_file_when_flush_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    output_path = tmp_path / "ritebook-index.json"
+    output_path.write_bytes(b"old content")
+    open_descriptor = writer.os.fdopen
+
+    def fail_flush() -> None:
+        msg = "flush failed"
+        raise OSError(msg)
+
+    def open_with_failing_flush(descriptor: int, mode: str) -> BinaryIO:
+        staged_file = open_descriptor(descriptor, mode)
+        monkeypatch.setattr(staged_file, "flush", fail_flush)
+        return staged_file
+
+    monkeypatch.setattr(writer.os, "fdopen", open_with_failing_flush)
+
+    with pytest.raises(PublishIndexWriteError) as error:
+        JsonIndexWriter().write_index(empty_catalog(), str(output_path))
+
+    assert str(error.value.__cause__) == "flush failed"
+    assert output_path.read_bytes() == b"old content"
     assert temporary_index_paths(tmp_path) == []
 
 

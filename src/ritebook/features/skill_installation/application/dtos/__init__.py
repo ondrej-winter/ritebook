@@ -24,6 +24,18 @@ from ritebook.features.skill_installation.application.dtos.install_skill import 
     SyncPaths,
     TargetInspection,
 )
+from ritebook.features.skill_installation.application.dtos.landed_reconciliation import (
+    InstalledTreeCheck,
+    LandedLockfileSnapshot,
+    LandedSkillUpdate,
+    ReconcileLandedSkillsCommand,
+)
+from ritebook.features.skill_installation.application.dtos.manifest_reference import require_portable_manifest_reference
+from ritebook.features.skill_installation.application.dtos.sync_catalog import SyncCatalog
+from ritebook.features.skill_installation.application.dtos.target_path import (
+    require_portable_sync_target,
+    sync_target_id,
+)
 
 __all__ = [
     "CommittedSkillHeader",
@@ -37,8 +49,12 @@ __all__ = [
     "InstallationStateSnapshot",
     "InstallationStatus",
     "InstallationWorkflow",
+    "InstalledTreeCheck",
+    "LandedLockfileSnapshot",
+    "LandedSkillUpdate",
     "OwnedInstallation",
     "PlannedInstallTarget",
+    "ReconcileLandedSkillsCommand",
     "ReconciliationIssue",
     "RegisteredSkillIndex",
     "ResolvedSkillSource",
@@ -46,6 +62,10 @@ __all__ = [
     "SkillRequirement",
     "SkillRequirements",
     "StagedSkillTree",
+    "SyncCatalog",
     "SyncPaths",
     "TargetInspection",
+    "require_portable_manifest_reference",
+    "require_portable_sync_target",
+    "sync_target_id",
 ]

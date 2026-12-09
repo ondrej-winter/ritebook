@@ -87,6 +87,20 @@ class InstallationPersistenceError(SkillInstallationError):
     """Raised when generated installation state cannot be persisted."""
 
 
+class LockfileReconciliationError(InstallationPersistenceError):
+    """Report which side of the lockfile replacement boundary failed."""
+
+    def __init__(self, detail: str, *, replacement_visible: bool = False) -> None:
+        """Keep phase-specific recovery guidance without claiming rollback."""
+        self.replacement_visible = replacement_visible
+        outcome = (
+            "The new lockfile may already be visible but its durability was not confirmed"
+            if replacement_visible
+            else "The lockfile was not replaced"
+        )
+        super().__init__(f"{outcome}: {detail}")
+
+
 class InstallationBusyError(InstallationPersistenceError):
     """Raised when another installation process owns the operation lock."""
 

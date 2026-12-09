@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
     from ritebook.features.skill_installation.application.dtos import (
+        InstallableSkill,
         RegisteredSkillIndex,
         ResolvedSkillSource,
     )
@@ -20,4 +21,12 @@ class SkillSourcePort(Protocol):
         self,
         index: RegisteredSkillIndex,
     ) -> AbstractContextManager[ResolvedSkillSource]:
-        """Verify and open a temporary snapshot of the registered source commit."""
+        """Verify the registered source commit and open a temporary workspace."""
+
+    def materialize_skill(
+        self,
+        index: RegisteredSkillIndex,
+        source: ResolvedSkillSource,
+        skill: InstallableSkill,
+    ) -> None:
+        """Place one selected skill in its repository-relative workspace path."""

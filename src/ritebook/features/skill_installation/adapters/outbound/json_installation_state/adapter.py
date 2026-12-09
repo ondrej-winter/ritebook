@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, cast
 
@@ -13,20 +14,22 @@ from ritebook.features.skill_installation.application.dtos import (
     InstallationStateSnapshot,
     InstallationStatus,
     InstallationWorkflow,
+    LandedLockfileSnapshot,
     OwnedInstallation,
+    ReconciliationIssue,
     SyncPaths,
+    require_portable_manifest_reference,
+    require_portable_sync_target,
+    sync_target_id,
 )
 from ritebook.features.skill_installation.application.errors import (
     InstallationPersistenceError,
 )
 from ritebook.shared_kernel import require_safe_persisted_source
+from ritebook.shared_kernel.strict_json import decode_strict_json
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-
-    from ritebook.features.skill_installation.application.dtos import (
-        ReconciliationIssue,
-    )
 
 SCHEMA_VERSION = 3
 DEFAULT_DIRECT_STATE_PATH = Path.home() / ".config" / "ritebook" / "installations.json"
@@ -106,7 +109,13 @@ class JsonInstallationStateAdapter:
             lockfile_path,
             default=requirements.parent / "ritebook.lock",
         )
-        return SyncPaths(lockfile_path=str(lockfile))
+        reference = PurePosixPath(os.path.relpath(requirements, lockfile.parent)).as_posix()
+        return SyncPaths(
+            lockfile_path=str(lockfile),
+            requirements_file=str(requirements),
+            target_root=str(requirements.parent),
+            requirements_reference=require_portable_manifest_reference(reference),
+        )
 
     def read_ownership(self, ownership_path: str) -> InstallationStateSnapshot:
         """Read and strictly validate schema-v3 ownership state."""
@@ -114,7 +123,8 @@ class JsonInstallationStateAdapter:
         if not path.exists():
             return InstallationStateSnapshot(entries=(), digest=None)
         payload, digest = _read_json_object(path)
-        if payload.get("schema_version") != SCHEMA_VERSION:
+        schema_version = payload.get("schema_version")
+        if type(schema_version) is not int or schema_version != SCHEMA_VERSION:
             msg = (
                 "installation ownership state requires schema version 3; inspect "
                 "and remove or relocate legacy targets before reinstalling"
@@ -149,20 +159,36 @@ class JsonInstallationStateAdapter:
         path = Path(lockfile_path)
         if not path.exists():
             return InstallationStateSnapshot(entries=(), digest=None)
+        snapshot = self.read_landed_lockfile(lockfile_path, requirements_file=requirements_file)
+        return InstallationStateSnapshot(
+            entries=tuple(entry for entry in snapshot.entries if entry.desired),
+            digest=snapshot.digest,
+        )
+
+    def read_landed_lockfile(self, lockfile_path: str, *, requirements_file: str) -> LandedLockfileSnapshot:
+        """Read all strict schema-v3 entries and issues for a targeted update."""
+        path = Path(lockfile_path).expanduser()
         payload, digest = _read_json_object(path)
-        if payload.get("schema_version") != SCHEMA_VERSION:
+        schema_version = payload.get("schema_version")
+        if type(schema_version) is not int or schema_version != SCHEMA_VERSION:
             msg = "ritebook.lock requires schema version 3 before it can bootstrap local installation ownership"
             raise InstallationPersistenceError(msg)
         if set(payload) != LOCK_ROOT_FIELDS:
             msg = f"ritebook.lock schema-v3 root is malformed: {path}"
             raise InstallationPersistenceError(msg)
-        if payload.get("state") not in {"complete", "partial"}:
+        if payload.get("state") not in ("complete", "partial"):
             msg = f"ritebook.lock schema-v3 root is malformed: {path}"
             raise InstallationPersistenceError(msg)
-        if not isinstance(payload.get("requirements_file"), str) or not payload["requirements_file"]:
-            msg = f"ritebook.lock schema-v3 root is malformed: {path}"
+        manifest_field = payload.get("requirements_file")
+        if not isinstance(manifest_field, str):
+            msg = "ritebook.lock requires a portable requirements_file reference"
             raise InstallationPersistenceError(msg)
-        _validate_lock_issues(payload.get("issues"), path=path)
+        try:
+            recorded_manifest = require_portable_manifest_reference(manifest_field)
+        except ValueError as err:
+            msg = "ritebook.lock requires a portable requirements_file reference"
+            raise InstallationPersistenceError(msg) from err
+        issues = _parse_lock_issues(payload.get("issues"), path=path)
         skills = payload.get("skills")
         if not isinstance(skills, list):
             msg = f"ritebook.lock schema-v3 root is malformed: {path}"
@@ -175,10 +201,11 @@ class JsonInstallationStateAdapter:
         if len({entry.target_id for entry in parsed_entries}) != len(parsed_entries):
             msg = f"ritebook.lock contains duplicate target identities: {path}"
             raise InstallationPersistenceError(msg)
-        entries = tuple(entry for entry in parsed_entries if entry.desired)
-        return InstallationStateSnapshot(
-            entries=tuple(sorted(entries, key=lambda entry: entry.target_id)),
+        return LandedLockfileSnapshot(
+            requirements_file=recorded_manifest,
             digest=digest,
+            entries=tuple(sorted(parsed_entries, key=lambda entry: entry.target_id)),
+            issues=issues,
         )
 
     def ownership_file(
@@ -224,11 +251,11 @@ class JsonInstallationStateAdapter:
             key=lambda issue: (issue.target, issue.code, issue.requirement or ""),
         )
         complete = not sorted_issues and all(
-            entry.desired and entry.status is InstallationStatus.MATERIALIZED for entry in entries
+            entry.status is InstallationStatus.MATERIALIZED for entry in entries if entry.desired
         )
         document: dict[str, object] = {
             "schema_version": SCHEMA_VERSION,
-            "requirements_file": requirements_file,
+            "requirements_file": require_portable_manifest_reference(requirements_file),
             "state": "complete" if complete else "partial",
             "skills": [_lock_entry_to_json(entry) for entry in sorted(entries, key=lambda item: item.target_id)],
             "issues": [_issue_to_json(issue) for issue in sorted_issues],
@@ -248,8 +275,8 @@ def _resolved_path(value: str | None, *, default: Path) -> Path:
 def _read_json_object(path: Path) -> tuple[dict[str, object], str]:
     try:
         content = path.read_bytes()
-        payload = json.loads(content.decode("utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+        payload = decode_strict_json(content.decode("utf-8"))
+    except (OSError, ValueError) as err:
         msg = f"installation ownership state cannot be read: {path}"
         raise InstallationPersistenceError(msg) from err
     if not isinstance(payload, dict):
@@ -324,7 +351,7 @@ def _lock_owned_from_json(
         raise InstallationPersistenceError(msg)
     try:
         target = _required_str(entry, "target")
-        normalized_target = _safe_portable_target(target)
+        normalized_target = require_portable_sync_target(target)
         target_id = _required_str(entry, "target_id")
         _require_matching_target_id(target_id, normalized_target)
         source = _required_str(entry, "source")
@@ -360,10 +387,11 @@ def _lock_owned_from_json(
         raise InstallationPersistenceError(msg) from err
 
 
-def _validate_lock_issues(value: object, *, path: Path) -> None:
+def _parse_lock_issues(value: object, *, path: Path) -> tuple[ReconciliationIssue, ...]:
     if not isinstance(value, list):
         msg = f"ritebook.lock schema-v3 root is malformed: {path}"
         raise InstallationPersistenceError(msg)
+    parsed: list[ReconciliationIssue] = []
     for issue in value:
         if not isinstance(issue, dict):
             msg = f"ritebook.lock issue entry is malformed: {path}"
@@ -374,38 +402,23 @@ def _validate_lock_issues(value: object, *, path: Path) -> None:
         ):
             msg = f"ritebook.lock issue entry is malformed: {path}"
             raise InstallationPersistenceError(msg)
-        for field_name in LOCK_ISSUE_FIELDS:
-            field_value = issue.get(field_name)
-            if not isinstance(field_value, str) or not field_value:
-                msg = f"ritebook.lock issue entry is malformed: {path}"
-                raise InstallationPersistenceError(msg)
-        requirement = issue.get("requirement")
-        if requirement is not None and (not isinstance(requirement, str) or not requirement):
+        try:
+            parsed.append(
+                ReconciliationIssue(
+                    code=_required_str(issue, "code"),
+                    target=_required_str(issue, "target"),
+                    detail=_required_str(issue, "detail"),
+                    requirement=_optional_str(issue, "requirement"),
+                )
+            )
+        except ValueError as err:
             msg = f"ritebook.lock issue entry is malformed: {path}"
-            raise InstallationPersistenceError(msg)
-
-
-def _safe_portable_target(value: str) -> str:
-    if "\\" in value:
-        msg = "lockfile target must be a safe portable relative POSIX path"
-        raise ValueError(msg)
-    target = PurePosixPath(value)
-    if target.is_absolute() or not value or ".." in target.parts:
-        msg = "lockfile target must be a safe portable relative POSIX path"
-        raise ValueError(msg)
-    normalized = target.as_posix()
-    if normalized in {"", "."}:
-        msg = "lockfile target must be a safe portable relative POSIX path"
-        raise ValueError(msg)
-    return normalized
-
-
-def _target_id(value: str) -> str:
-    return f"sha256:{hashlib.sha256(value.encode()).hexdigest()}"
+            raise InstallationPersistenceError(msg) from err
+    return tuple(parsed)
 
 
 def _require_matching_target_id(target_id: str, target: str) -> None:
-    if target_id != _target_id(target):
+    if target_id != sync_target_id(target):
         msg = "lockfile target_id does not match its portable target"
         raise ValueError(msg)
 

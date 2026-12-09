@@ -19,12 +19,19 @@ from ritebook.features.index_registry.application.dtos.index_registry import (
     UpdateIndexResult,
 )
 from ritebook.features.index_registry.application.dtos.recovery import RecoverableIndex
+from ritebook.features.index_registry.application.dtos.sync_catalog import (
+    DeclaredIndex,
+    SyncCatalogCandidate,
+    SyncCatalogQuery,
+    SyncRegistryPaths,
+)
 
 __all__ = [
     "AddIndexCommand",
     "AddIndexResult",
     "AliasOrigin",
     "CachedSkillSummary",
+    "DeclaredIndex",
     "IndexSourceType",
     "ListIndexesCommand",
     "ListIndexesResult",
@@ -36,6 +43,9 @@ __all__ = [
     "RecoverableIndex",
     "RegisteredIndex",
     "RegisteredIndexSummary",
+    "SyncCatalogCandidate",
+    "SyncCatalogQuery",
+    "SyncRegistryPaths",
     "UpdateIndexCommand",
     "UpdateIndexResult",
 ]

@@ -59,6 +59,11 @@ def parse_strict_json_bytes(content: bytes) -> JsonValue:
             reason=StrictJsonValidationReason.INVALID_UTF8,
         ) from err
     _require_bounded_nesting(text)
+    return decode_strict_json(text)
+
+
+def decode_strict_json(text: str) -> JsonValue:
+    """Decode JSON with closed syntax, independently of catalog resource limits."""
     try:
         value: object = json.loads(
             text,
@@ -73,7 +78,8 @@ def parse_strict_json_bytes(content: bytes) -> JsonValue:
         raise StrictJsonError(
             reason=StrictJsonValidationReason.DUPLICATE_MEMBER,
         ) from err
-    except json.JSONDecodeError as err:
+    except (ValueError, RecursionError) as err:
+        # Includes JSONDecodeError and decoder resource limits.
         raise StrictJsonError(reason=StrictJsonValidationReason.INVALID_JSON) from err
     return cast("JsonValue", value)
 

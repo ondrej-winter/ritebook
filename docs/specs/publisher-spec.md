@@ -3,19 +3,19 @@
 ## Status
 
 - State: Active
-- Revision: 2.4
-- Acceptance basis: Existing active validated-snapshot publication contract.
+- Revision: 2.5
+- Acceptance basis: Active validated-snapshot contract and confirmed publisher audit decisions.
+- Accepted by / on: Requester, 2026-12-08.
 - Owner: Ritebook maintainers
-- Last reviewed: 2026-10-16
+- Last reviewed: 2026-12-09
 - Implementation state: Implemented
 - Dependencies: [Shared Catalog Contract](shared-catalog-contract-spec.md) and [Skill Linter](skill-linter-spec.md)
 
 ## Objective and Context
 
-Ritebook lets corporate skill maintainers and curators generate a deterministic,
-reviewable index of approved internal agent skills from a private repository.
-It supports controlled internal curation and downstream developer listing and
-installation without ad hoc shell scripts.
+Ritebook lets maintainers generate a deterministic, reviewable index of agent
+skills from a public or private Git working tree. Downstream consumers use the
+committed index to list and install skills.
 
 ### Design rationale
 
@@ -24,15 +24,6 @@ owns catalog invariants and atomic JSON output. Mapping the successful lint
 snapshot into publisher-owned DTOs keeps feature boundaries explicit and prevents
 a second traversal from publishing data that did not pass validation.
 
-### Current-state evidence
-
-- Publisher and linter capabilities are implemented as separate vertical feature
-  slices under `src/ritebook/features/`.
-- Python 3.13, `uv`, `ruff`, `ty`, and `pytest` are the project tooling
-  baseline.
-- The linter discovers candidates, validates headers and catalog paths, and
-  exposes an immutable publication snapshot only on complete success.
-
 ## Scope
 
 - In scope: Publishing one deterministic schema-v1
@@ -40,7 +31,8 @@ a second traversal from publishing data that did not pass validation.
   catalog discovery, safe atomic output, and the publisher CLI contract.
 - Out of scope: Consumer registration, listing, installation, synchronization,
   publisher-embedded provenance hashes or signatures, and implicit whole-repository
-  or multiple-root discovery.
+  or multiple-root discovery. The publisher does not verify committed index
+  freshness, commit, push, or require a pull request.
 
 ## Requirements
 
@@ -49,43 +41,29 @@ maintainer-controlled skills repository.
 
 ### R1 — Publisher workflow
 
-1. A maintainer runs a Ritebook publisher command from the repository root that
-   will contain `ritebook-index.json`, with an explicit skills root path at or
-   below that root.
-2. Ritebook invokes the same linter application boundary used by standalone
-   `skills lint`. That single pass discovers candidates, validates paths and
-   headers, and returns an immutable deterministic snapshot only on success.
-3. Ritebook builds the catalog from exactly that validated snapshot. It must not
-   rediscover files or reparse frontmatter after the precheck.
-4. A valid empty skills root produces an empty catalog.
-5. If validation succeeds, Ritebook writes the catalog to the canonical
-   `ritebook-index.json` file.
-6. If validation fails, Ritebook reports the validation issues, exits non-zero,
-   and must not write or overwrite `ritebook-index.json`.
-7. The maintainer reviews and commits the generated index to the private skills
-   repository through the normal pull request workflow.
+1. A maintainer runs `indexes publish` from the repository root with the inputs
+   in R4.
+2. Ritebook runs the same validation as standalone `skills lint` (R2). On
+   failure, report the issues, exit non-zero, and leave the index untouched.
+3. On success, build the catalog from that snapshot and write it under R3. A
+   valid empty skills root produces an empty catalog.
+4. The maintainer owns index freshness and reviews and commits the generated
+   index with the related skill changes according to the repository's workflow.
 
 ### R2 — Validated catalog input
 
-- Linter-owned discovery applies the catalog structure and canonical identifier
-  rules from the shared catalog contract.
-- Directories and files inside a valid skill package remain unrestricted unless
-  another `SKILL.md` declares an invalid nested candidate skill.
-- Discovered skills are publishable only when the linter use case accepts every
-  `SKILL.md`.
+- Use [Skill Linter R1](skill-linter-spec.md#r1--validation-workflow) for discovery
+  and [R4](skill-linter-spec.md#r4--validated-publication-snapshot) for the
+  snapshot. A skill package need not follow any other internal file layout;
+  a nested `SKILL.md` is still a candidate under the shared catalog rules.
 - Publisher prechecks return publisher-owned `SkillEntry` values mapped from the
   linter's exact successful snapshot. Failed prechecks return issues and no
-  partial entries.
+  partial entries. Do not rediscover files or reparse frontmatter.
 - The successful precheck count must equal the number of mapped entries, including
   zero for a valid empty catalog.
-- The generated index uses skill-entry paths relative to the skills root and a
-  `skills_root` relative to the repository root containing the index, so all
-  serialized paths stay portable within the repository.
-- Output ordering is deterministic by catalog path.
 - Publisher domain construction applies the shared schema-v1 portable path, text,
-  timestamp, skill-entry coherence, and confirmed resource bounds before
-  serialization.
-- Hidden directories under the skills root are skipped by default in the MVP.
+  timestamp, skill-entry coherence, and entry-count bound before serialization.
+  The writer checks the serialized byte bound before creating output.
 - Missing or unreadable skills roots must produce clear user-facing errors at
   the adapter boundary.
 - Catalog-structure failures must identify the offending path and whether it is
@@ -93,15 +71,12 @@ maintainer-controlled skills repository.
 
 ### R3 — Index output
 
-- The canonical output filename is `ritebook-index.json`.
-- The index must be valid JSON.
-- The index uses the exact closed schema-v1 object shapes from the shared catalog
-  contract and emits no extension members.
-- The index must include a schema version for unambiguous evolution.
-- The index must include enough data for future consumer commands to list and
-  locate skills.
-- The index must be pretty-printed with two-space indentation for pull request
-  review.
+- Write `ritebook-index.json` in the exact closed JSON format owned by
+  [Shared Catalog Contract R4](shared-catalog-contract-spec.md#r4--publisher-index-schema-v1),
+  with two-space indentation for review. With the same inputs, only
+  `generated_at` may vary. Do not include the full parsed header,
+  publisher-generated per-skill or repository hashes, or the
+  [consumer binding](shared-catalog-contract-spec.md#r6--source-provenance-contract).
 - Ritebook must serialize the complete index before creating or replacing output.
 - Ritebook must create a uniquely named, permission-restricted temporary file in
   the output directory, write and flush the complete UTF-8 payload, synchronize
@@ -111,17 +86,11 @@ maintainer-controlled skills repository.
   symlinks. Unsafe output paths must be rejected without modifying the symlink
   target.
 - Serialization, temporary-write, flush, synchronization, or replacement failure
-  must leave prior valid index content unchanged. Ritebook-owned temporary files
-  must be removed after handled failures.
-- Schema v1 requires a valid `SKILL.md` header for every published skill but does
-  not require the full parsed header in `ritebook-index.json`.
-- Schema v1 does not include publisher-generated per-skill or repository content
-  hashes. After the generated index is committed, consumers compute an
-  `index_digest` over the exact committed index bytes and bind it to that Git
-  commit according to
-  [Shared Catalog Contract](shared-catalog-contract-spec.md).
-- The consumer-owned digest is registry provenance; it does not change the
-  publisher index schema or authenticate the publisher.
+  must leave the prior index unchanged, or leave it absent if none existed.
+  After a handled failure, attempt to remove only this invocation's temporary
+  file. If removal fails, report the original publication error first, then the
+  escaped temporary filename and manual cleanup guidance. Do not retry or sweep
+  leftover files on later runs.
 
 ### R4 — CLI and workflow requirements
 
@@ -133,129 +102,32 @@ uv run ritebook indexes publish --skills-root <path> --name <published-name>
 
 Requirements:
 
-- Require an explicit `--skills-root`.
-- Treat the invocation working directory as the repository and output root.
+- Require exactly one explicit `--skills-root`. Reject repeated flags before
+  scanning or writing.
+- Require Git on `PATH` and invocation from the root of a Git working tree.
+  Reject non-Git directories, bare repositories, and invocations below the
+  working-tree root before scanning or writing. Repository visibility does not
+  affect eligibility.
 - Require `--skills-root` to resolve to that root or one of its descendants.
 - Normalize relative and absolute `--skills-root` inputs to the same portable
   repository-relative `skills_root` value.
 - Require an explicit stable kebab-case `--name` for `indexes publish`.
-- Support one skills root per command invocation; multiple roots are out of scope
-  for the MVP.
 - Always write the canonical `ritebook-index.json` in the invocation working
   directory; no output argument is needed.
 - Overwrite an existing generated index only on explicit invocation; no background
   or implicit updates.
-- `indexes publish` must reuse the skill-header validation flow as a hard
-  precondition and must not write or overwrite the index when validation fails.
-- `indexes publish` must consume the exact precheck snapshot and must not perform a
-  second filesystem traversal or YAML parse.
 - Emit concise success output that includes discovered skill count and output
   path.
-- Keep process environment access, filesystem traversal, CLI parsing, and JSON
-  serialization in adapters or bootstrap code, not in domain models.
-- Keep YAML/frontmatter parsing in adapters; pass parsed plain data into
-  application/domain validation.
-
-## Implementation and Verification Evidence
-
-### Project structure
-
-The implementation follows the repository's hexagonal vertical-slice
-architecture.
-
-- `src/ritebook/features/publisher/domain/`: pure catalog concepts and invariants.
-- `src/ritebook/features/publisher/application/`: publisher use case, ports, and
-  DTOs.
-- `src/ritebook/features/publisher/adapters/`: publisher CLI command and JSON index
-  writer adapters. Skill discovery and YAML parsing remain owned by the linter.
-- `tests/unit/features/publisher/`: catalog rules and application orchestration.
-- `tests/integration/features/publisher/`: JSON index writes to a real filesystem.
-- `tests/unit/adapters/inbound/cli/test_adapter.py`: CLI argument mapping, output, and errors.
-- `docs/specs/publisher-spec.md`: this specification.
-- `docs/specs/skill-linter-spec.md`: the validation contract consumed by publisher.
-
-### Conventions
-
-- Keep linter discovery and YAML parsing in linter adapters; keep publisher
-  filesystem writes and JSON serialization in publisher adapters.
-- Keep publisher orchestration independent of CLI and filesystem details.
-- Render path-scoped diagnostics without logging raw skill-file contents.
-
-### Commands and validation
-
-Run the focused publisher checks from the repository root:
-
-```bash
-make architecture
-PYTEST_ADDOPTS='tests/unit/features/publisher tests/integration/features/publisher tests/unit/adapters/inbound/cli/test_adapter.py' make test
-```
-
-Then run `make verify` before handoff. It checks formatting, linting, typing,
-import contracts, and non-E2E tests, builds distributions, and runs the clean
-installed-wheel Docker E2E gate.
-
-Dependency changes must update both `pyproject.toml` and `uv.lock`.
-
-### Testing strategy
-
-Fast, deterministic unit tests should provide most MVP coverage.
-
-- Domain tests verify catalog entry creation, deterministic path ordering,
-  duplicate names at distinct paths, and basic invariants.
-- Application tests use a precheck fake carrying the exact validated snapshot and
-  an index-writing fake; there is no publisher discovery fake.
-- Application tests verify `indexes publish` does not call the writer when skill
-  validation fails.
-- Linter filesystem adapter tests verify iterative `SKILL.md` candidate discovery,
-  valid root and collected skill paths, ignored non-skill directories, symlink
-  rejection, over-deep path rejection, mixed skill/collection nodes, frontmatter
-  parsing, and path-scoped validation failures.
-- JSON writer tests verify schema version, deterministic output, required
-  description behavior, two-space indentation, valid JSON, atomic replacement,
-  failure preservation and cleanup, permission-safe unique temporary files, and
-  symlink rejection.
-- CLI adapter tests verify argument mapping, clear errors for missing root paths,
-  publication blocking on validation failure, and user-facing success output.
-
-Default tests must not rely on live external services, global developer state, or
-network access.
 
 ## Constraints and Execution Boundaries
 
-### Binding constraints
-
-- Always keep business rules and catalog concepts independent of CLI, filesystem,
-  and JSON serialization details.
-- Always validate external inputs at adapter boundaries before invoking the
-  application use case.
-- Always validate skill headers before publishing an index.
-- Always publish from the exact successful precheck snapshot without rediscovery
-  or reparsing, and never expose partial entries on validation failure.
-- Always restrict published skill paths to `<skill>` or
-  `<collection>/<skill>` relative to the explicit skills root.
-- Always reject mixed skill/collection nodes and over-deep candidate paths before
-  writing an index.
-- Always keep output deterministic enough for pull request review.
-- Always allow duplicate skill names at distinct relative paths in one index.
-- Always pretty-print generated JSON with two-space indentation.
-- Mandatory `SKILL.md` header validation is in scope for this milestone and must
-  be shared by `skills lint` and `indexes publish`.
-
-### Changes requiring specification approval
-
-- Adding consumer install, sync, or list behavior to the publisher slice.
-- Adding content hashes, signatures, policy enforcement, or trust-chain
-  behavior to the publisher artifact. The consumer-owned exact-index digest
-  required by [Shared Catalog Contract](shared-catalog-contract-spec.md) is not a
-  publisher field.
-
-### Exclusions and prohibited behavior
-
-- Never scan a whole repository implicitly in the first MVP; require an explicit
-  skills root.
-- Never accept multiple skills roots in a single MVP command invocation.
-- Never scan hidden directories by default in the MVP.
-- Never log or print skill file contents by default.
+- The publisher owns catalog construction and index writes, not traversal or
+  YAML parsing. Keep I/O, external-input validation, CLI parsing, and
+  serialization at adapter or bootstrap boundaries under
+  [repository policy](../../AGENTS.md#architecture-boundaries).
+- Apply the [shared diagnostics boundary](shared-catalog-contract-spec.md#r7--shared-trust-and-path-rules)
+  when reporting a publication failure. Consumer policy enforcement and trust
+  chains do not belong in the publisher artifact.
 
 ## Acceptance Checks
 
@@ -263,19 +135,52 @@ network access.
 | --- | --- | --- | --- | --- |
 | AC1 | R1 | A maintainer publishes from an explicit valid or invalid skills root. | A valid root produces `ritebook-index.json`; validation failure exits non-zero and does not create or overwrite the prior index. | Publisher use-case and CLI tests. |
 | AC2 | R2 | The linter encounters root skills, collection children, duplicate names at distinct paths, hidden directories, over-deep candidates, mixed nodes, symlinks, or an empty root. | Valid entries are mapped once into an exact deterministic snapshot; empty roots produce an empty catalog; invalid input exposes no partial entries; the publisher does not rediscover or reparse. | Linter adapter, precheck adapter, and publisher application tests. |
-| AC3 | R3 | Ritebook serializes and replaces an index, including simulated write, flush, sync, replacement, or unsafe-symlink failures. | Schema-v1 fields and required descriptions are emitted with two-space deterministic JSON; failures preserve prior content and clean owned temporary files; no publisher provenance fields are embedded. | JSON writer and schema tests. |
-| AC4 | R4 | Invoke `indexes publish` with valid arguments, missing or invalid roots, and validation failures. | Arguments map to one explicit skills root and published name, success output is concise, and errors are actionable without exposing skill contents. | CLI adapter tests. |
-| AC5 | R1-R4 | Review source ownership and execute focused publisher tests. | The implementation follows vertical-slice hexagonal boundaries and covers precheck snapshot consumption, generation, output, and CLI behavior without a publisher discovery adapter. | Run the [focused publisher checks](#commands-and-validation). |
-| AC6 | R1-R4 | Run the documented implementation handoff gates. | Formatting, linting, type checking, import contracts, non-E2E tests, package build, and Docker E2E all succeed. | Commands recorded under Implementation and Verification Evidence. |
+| AC3 | R3 | Serialize and replace an index. Simulate serialization, write, flush, sync, replacement, unsafe-symlink, and cleanup failures. | Output is two-space schema-v1 JSON with no publisher provenance fields. Publication failures preserve the prior index. Ritebook removes its temporary file when possible; if removal fails, it reports the original error first, then the escaped filename and cleanup guidance. | JSON writer, CLI integration, and schema tests. |
+| AC4 | R4 | Invoke `indexes publish` at a Git working-tree root with equivalent relative and absolute skills roots. Repeat with a missing or invalid name, a missing, repeated, or out-of-root skills path, an invalid Git invocation directory, or lint failure. | Equivalent inputs yield the same portable `skills_root` and write only the canonical index. Success reports the count and path. Invalid arguments or inputs produce actionable errors without exposing skill contents or replacing the index. Repeated roots and invalid Git invocation directories never enter the publication use case. | CLI adapter, Git working-tree integration, and publisher application tests. |
+| AC5 | R2, R4 | Review the publisher-to-linter boundary and invoke publication with a precheck snapshot. | The publisher consumes that snapshot through the application port. Traversal and YAML parsing stay in linter adapters, and publisher domain code does not perform I/O or invoke the CLI. | Source and import-contract review plus [focused publisher checks](#commands-and-validation). |
 
 ## Assumptions
 
-- Publisher-maintained skills repositories are Git repositories with a reviewable
-  root `ritebook-index.json` artifact.
-- Schema version `1` and the shared catalog contract remain the compatibility
-  baseline.
-- Material unresolved assumptions: None.
+None.
 
 ## Open Questions
 
 None.
+
+## Revision and Handoff Notes
+
+Revision `2.5` makes the Git working-tree boundary and duplicate flag rejection
+explicit and distinguishes index preservation from best-effort cleanup.
+Linting, schema rules, and consumer provenance retain their existing owners.
+
+For a publisher change, check the validated-snapshot and output boundaries with
+the linter and shared catalog contracts before running the gates below.
+
+**Implementation handoff gate (`AC6`).** Use the commands under
+[Commands and validation](#commands-and-validation) to check formatting, lint,
+types, import contracts, non-E2E tests, package builds, and Docker E2E.
+
+### Implementation and Verification Evidence
+
+- The [publisher slice](../../src/ritebook/features/publisher/) owns catalog
+  construction, publication, and the index writer. Its
+  [unit tests](../../tests/unit/features/publisher/) exercise the catalog and
+  precheck boundary (AC1–AC2, AC5); its
+  [writer tests](../../tests/integration/features/publisher/) exercise real
+  filesystem writes (AC3).
+- The [linter spec](skill-linter-spec.md) owns discovery and snapshot evidence.
+  The [CLI adapter tests](../../tests/unit/adapters/inbound/cli/test_adapter.py)
+  cover argument handling, and the
+  [publisher CLI integration tests](../../tests/integration/features/publisher/adapters/test_publish_cli.py)
+  cover the working-tree boundary, missing roots, and cleanup diagnostics (AC1,
+  AC3–AC4).
+
+#### Commands and validation
+
+Run the focused checks from the repository root, followed by the handoff gate:
+
+```bash
+make architecture
+PYTEST_ADDOPTS='tests/unit/features/publisher tests/integration/features/publisher tests/unit/adapters/inbound/cli/test_adapter.py' make test
+make verify
+```

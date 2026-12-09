@@ -5,7 +5,9 @@ from ritebook.features.publisher.application.dtos import (
     SkillPrecheckIssue,
     SkillPrecheckResult,
 )
+from ritebook.features.publisher.application.errors import PublishIndexDiscoveryError
 from ritebook.features.skill_linter.application.dtos import LintSkillsCommand
+from ritebook.features.skill_linter.application.errors import LintSkillsDiscoveryError
 from ritebook.features.skill_linter.application.ports import LintSkillsPort
 
 
@@ -18,7 +20,10 @@ class LinterPublisherPrecheck:
 
     def run_prechecks(self, skills_root: str) -> SkillPrecheckResult:
         """Run linter validation and map its report to publisher precheck DTOs."""
-        result = self._linter.execute(LintSkillsCommand(skills_root=skills_root))
+        try:
+            result = self._linter.execute(LintSkillsCommand(skills_root=skills_root))
+        except LintSkillsDiscoveryError as err:
+            raise PublishIndexDiscoveryError(str(err)) from err
         return SkillPrecheckResult.create(
             checked_skill_count=result.discovered_skill_count,
             skills=[

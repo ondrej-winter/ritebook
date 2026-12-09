@@ -47,7 +47,7 @@ def test_sync_custom_lockfile_survives_relocation_and_ignores_legacy_artifacts(
     assert {path.name: path.read_bytes() for path in (relocated / ".ritebook").iterdir()} == old
 
 
-def test_preserved_edit_remains_contributable_using_only_custom_lockfile(
+def test_preserved_edit_remains_contributable_with_custom_lockfile_and_manifest(
     tmp_path: Path,
     git_repository: GitRepositoryFactory,
 ) -> None:
@@ -59,6 +59,7 @@ def test_preserved_edit_remains_contributable_using_only_custom_lockfile(
     skipped = project.sync()
     assert skipped.returncode == 1
     assert f"skills contribute {REFERENCE} --lockfile {project.lockfile}" in skipped.stderr
+    assert f"--file {project.requirements}" in skipped.stderr
     preserved = json.loads(project.lockfile.read_bytes())["skills"][0]
     assert preserved["installed_tree_digest"] == baseline["installed_tree_digest"]
     assert preserved["source_revision"] == baseline["source_revision"]
@@ -70,6 +71,8 @@ def test_preserved_edit_remains_contributable_using_only_custom_lockfile(
         REFERENCE,
         "--lockfile",
         str(project.lockfile),
+        "--file",
+        str(project.requirements),
         "--contribution-root",
         str(contribution_root),
     )

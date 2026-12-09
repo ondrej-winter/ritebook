@@ -4,11 +4,14 @@
 
 - State: Active
 - Revision: 3.3
-- Acceptance basis: Existing active installed-wheel Docker verification contract.
+- Acceptance basis: Existing active installed-wheel contract. The scope and
+  ownership boundary were explicitly confirmed in this review.
+- Accepted by / on: Ritebook maintainer / 2026-12-08 (scope and ownership
+  boundary only; original contract acceptance not recorded).
 - Owner: Ritebook maintainers
-- Last reviewed: 2026-10-16
+- Last reviewed: 2026-12-08
 - Implementation state: Implemented
-- Dependencies: [Skill Linter](skill-linter-spec.md), [Publisher](publisher-spec.md), [Index Registry](index-registry-spec.md), [Skill Installation](skill-installation-spec.md), and [Skill Contribution](skill-contribution-spec.md)
+- Dependencies: [Skill Linter](skill-linter-spec.md), [Publisher](publisher-spec.md), [Index Registry](index-registry-spec.md), [Skill Installation](skill-installation-spec.md), [Skill Contribution](skill-contribution-spec.md), and [Shared Catalog Contract](shared-catalog-contract-spec.md)
 
 ## Objective and Context
 
@@ -40,8 +43,8 @@ used by the mandatory CI job.
   contribution workflows.
 - `.github/workflows/ci-cd.yaml` runs Docker E2E as an independent job and makes
   the repository-controlled release job depend on its success.
-- Existing repository configuration treats the Docker E2E check as required for
-  pull-request merges.
+- The workflow file establishes the job and release dependencies; it does not
+  establish the externally configured merge rule.
 
 ## Scope
 
@@ -62,10 +65,8 @@ used by the mandatory CI job.
 
 The Docker build must create a Ritebook wheel from the repository commit under
 test with `uv build --wheel`. Only the built wheel may cross from the package
-build stage into the consumer installation stage. Docker E2E does not need to
-build or validate an sdist; the standard quality job remains responsible for
-building the configured distribution formats.
-The source distribution must exclude the externally sourced `.agents/` tree.
+build stage into the consumer installation stage. Docker E2E does not build,
+install, or validate an sdist.
 
 The consumer environment must install the wheel non-editably and resolve runtime
 dependencies from the wheel's declared package metadata. `uv.lock` must not pin
@@ -180,19 +181,7 @@ and pushes to the release branch. It may run independently and in parallel with
 the standard quality job.
 
 The job's separately named build and run steps must invoke the repository-owned
-`make docker-e2e-build` and `make docker-e2e-run` targets. The standard quality
-job must likewise invoke repository-owned leaf targets so local and CI commands
-remain aligned without collapsing CI diagnostics into one aggregate step.
-The standard quality gate must verify that the architecture graph covers every
-Ritebook source module and that a forbidden feature-core import fails validation.
-Import contracts must include type-checking imports, enforce inward feature and
-application layers, isolate the shared kernel and composition root, protect
-private slice implementations, and reject configured I/O-library imports from
-core code. Cross-slice application ports, DTOs, and errors remain public; their
-implementation submodules remain private. The shared CLI dispatcher may import
-each slice's inbound CLI facade, while the composition root may wire concrete
-implementations. These module-level contracts do not prove API-call purity or
-detect dynamic imports.
+`make docker-e2e-build` and `make docker-e2e-run` targets.
 
 A failed Docker E2E check must block pull-request merge through existing
 repository configuration. The repository-controlled release job must declare a
@@ -216,9 +205,63 @@ OS package versions, and consumer-resolved runtime dependency versions are
 accepted. The image is not bit-reproducible and need not pin base images by
 digest.
 
-## Implementation and Verification Evidence
+## Constraints and Execution Boundaries
 
-### Commands and validation
+- Only Docker execution under the isolation and opt-in rules in R1–R7 counts
+  for the installed-wheel gate. A source-checkout invocation or direct-host
+  pytest run is not an equivalent path. Docker Compose and service containers
+  are not required infrastructure.
+- The Docker job is independent of the standard quality job and does not replace
+  focused unit or integration checks. R8 governs merge and release gating; R9
+  limits what a passing run can establish.
+
+## Acceptance Checks
+
+| ID | Requirement | Conditions and action | Expected observable result | Verification method |
+| --- | --- | --- | --- | --- |
+| AC1 | R1-R2 | Build `Dockerfile.e2e` from a clean repository context. | The build creates only a wheel for Ritebook, creates a locked test-tool environment without Ritebook, installs the wheel and metadata-resolved runtime dependencies into a separate consumer environment, and constructs the final stage without source or project metadata. | `make docker-e2e-build` plus Dockerfile review. |
+| AC2 | R2, R5 | Run the container environment test in the final image. | The process is non-root; home and XDG paths are controlled and writable; test Python cannot import Ritebook; the `ritebook` script and imported package resolve from the consumer environment; `src/`, `pyproject.toml`, and `uv.lock` are absent. | `tests/e2e/test_container_environment.py` through `make docker-e2e-run`. |
+| AC3 | R3 | Run the full E2E suite against local temporary Git fixtures, including an advanced source ref and a mismatched index binding. | The installed CLI exercises lint, publish, add, list, update, install, sync, and contribute. An install uses the registered commit even after the source ref advances; a mismatched binding fails before copying any skill. | `make docker-e2e-run`. |
+| AC4 | R6 | Build and run with ordinary Docker networking and no credential injection. | The suite does not require `--network none`, credentials, private repositories, host mounts, or environment files; the currently required tests remain local-fixture based. | Docker/CI command review and E2E execution. |
+| AC5 | R7 | Run plain host pytest commands, attempt explicit host opt-in, and run the final image's default command. | Plain host pytest deselects E2E; host `--run-e2e` fails with Docker usage guidance; the image supplies its Docker-only signal and executes E2E with `--run-e2e -m e2e -n auto`; isolated tests pass without order or shared-state dependence; failures include readable command diagnostics in console output. | `make test`, direct focused host pytest commands, image command review, and `make docker-e2e-run`. |
+| AC6 | R8 | Review the main CI/CD workflow and observe its jobs on a PR or release-branch push. | The stable `Docker E2E` job runs separately on both configured events using the Makefile build and run targets; the release job requires success from both quality and Docker E2E. Required merge protection is provided by external configuration, outside this check's evidence. | Workflow review and CI execution; external ruleset proof is not required. |
+| AC7 | R9 | Review the image and documentation claims. | Commands and documentation describe Python 3.13/Linux/runner-architecture evidence, practical pins, and the explicit package/platform warranty boundaries without claiming reproducible or cross-platform proof. | Dockerfile, README, AGENTS, and specification review. |
+| AC10 | R4 | Review a change that introduces or materially alters a release-critical CLI workflow across real boundaries. | The installed-wheel suite covers the affected workflow; narrow rules, ordinary variants, and exhaustive error cases remain primarily in unit or integration tests. | Change and test-scope review. |
+
+## Assumptions
+
+- Maintainers and CI need Docker to obtain installed-wheel evidence. When it is
+  unavailable, report the gate as unverified, not equivalent to host pytest.
+- R8 relies on the existing external merge-protection setting requiring the
+  stable `Docker E2E` check. If the check name or merge policy changes, the
+  setting must still match; a workflow run alone cannot establish that it does.
+- The expected R9 runner evidence is Linux `amd64` on GitHub-hosted
+  `ubuntu-latest`. If the runner changes, report the actual tested architecture.
+- Consumer dependency drift is evaluated only when configured pull-request, push,
+  or release-related workflows run; no scheduled run is required.
+- Public-service outages may block a future live-service scenario according to
+  that test's chosen behavior.
+- Platform/default timeouts and console diagnostics are sufficient for this gate.
+
+## Open Questions
+
+None.
+
+## Revision and Handoff Notes
+
+Revision `3.3` remains active. This specification owns installed-wheel
+verification and its CI wiring, not the workflow contracts it exercises.
+[Repository quality policy](../../AGENTS.md#development-and-validation) owns the
+sdist exclusion (formerly AC8) and import-architecture verification (formerly
+AC9). Both checks remain outside Docker E2E.
+
+Use the Docker gate for changes to release-critical workflows or its isolation and
+packaging boundaries. Verify the CI job and release dependencies separately from
+GitHub merge protection; running locally does not exercise either external gate.
+
+### Implementation and Verification Evidence
+
+#### Commands and validation
 
 The only supported E2E execution path is:
 
@@ -254,7 +297,7 @@ make build
 `make verify` is the complete local aggregate for quality, package building, and
 Docker E2E. It must not silently skip Docker when Docker is unavailable.
 
-### Project structure
+#### Project structure
 
 - `Dockerfile.e2e`: wheel build, locked test-tool environment, consumer install,
   and final non-root E2E image.
@@ -276,75 +319,3 @@ Docker E2E. It must not silently skip Docker when Docker is unavailable.
 - `.github/workflows/ci-cd.yaml`: mandatory Docker E2E and release dependency.
 - `README.md` and `AGENTS.md`: canonical local validation commands and concise
   operator guidance.
-
-## Constraints and Execution Boundaries
-
-### Binding constraints
-
-- Build a wheel with `uv build --wheel`; do not install Ritebook from source.
-- Keep test tooling and the consumer installation in separate environments.
-- Keep source code and project metadata out of the final stage.
-- Invoke the installed `ritebook` executable directly.
-- Run only inside Docker as a non-root user with controlled writable state.
-- Use explicit temporary registry and cache locations in workflow tests.
-- Keep the current required scenarios on local temporary Git repositories.
-- Allow only anonymous access to public external services.
-- Deselect E2E tests from plain pytest execution.
-- Require Docker-only `--run-e2e -m e2e -n auto` execution for the E2E suite.
-- Keep Docker E2E independent from the standard quality job and blocking for
-  merge and release.
-- Keep the repository Makefile as the shared local and CI command interface while
-  preserving separately named CI steps and jobs.
-
-### Changes requiring specification approval
-
-- Testing the exact final release artifact instead of an independently built
-  same-commit wheel.
-- Making sdist installation part of Docker E2E.
-- Installing or invoking Ritebook from the source checkout.
-- Supporting direct-host E2E as an equivalent acceptance path.
-- Adding credentials, private repositories, or secret-backed services.
-- Adding Docker Compose or service containers as required infrastructure.
-- Adding a Python, operating-system, or CPU-architecture matrix.
-
-### Exclusions and prohibited behavior
-
-- Do not copy `src/`, `pyproject.toml`, or `uv.lock` into the final test stage.
-- Do not let the test-tool environment install or shadow Ritebook.
-- Do not mount host credentials, developer home directories, or Ritebook state.
-- Do not claim validation of exact PyPI artifact bytes, sdists, production
-  packaging, non-Linux platforms, later Python versions, or non-runner CPU
-  architectures.
-- Do not replace focused unit and integration coverage with Docker E2E.
-- Do not require uploaded reports, retained workspaces, scheduled runs, or a
-  performance budget under this revision.
-
-## Acceptance Checks
-
-| ID | Requirement | Conditions and action | Expected observable result | Verification method |
-| --- | --- | --- | --- | --- |
-| AC1 | R1-R2 | Build `Dockerfile.e2e` from a clean repository context. | The build creates only a wheel for Ritebook, creates a locked test-tool environment without Ritebook, installs the wheel and metadata-resolved runtime dependencies into a separate consumer environment, and constructs the final stage without source or project metadata. | `make docker-e2e-build` plus Dockerfile review. |
-| AC2 | R2, R5 | Run the container environment test in the final image. | The process is non-root; home and XDG paths are controlled and writable; test Python cannot import Ritebook; the `ritebook` script and imported package resolve from the consumer environment; `src/`, `pyproject.toml`, and `uv.lock` are absent. | `tests/e2e/test_container_environment.py` through `make docker-e2e-run`. |
-| AC3 | R3-R4 | Run the full E2E suite against local temporary Git fixtures. | The installed CLI completes the required publisher, registry, listing, update, install, sync, and contribution workflows and verifies the shared commit-and-digest binding. | `make docker-e2e-run`. |
-| AC4 | R6 | Build and run with ordinary Docker networking and no credential injection. | The suite does not require `--network none`, credentials, private repositories, host mounts, or environment files; the currently required tests remain local-fixture based. | Docker/CI command review and E2E execution. |
-| AC5 | R7 | Run plain host pytest commands, attempt explicit host opt-in, and run the final image's default command. | Plain host pytest deselects E2E; host `--run-e2e` fails with Docker usage guidance; the image supplies its Docker-only signal and executes E2E with `--run-e2e -m e2e -n auto`; isolated tests pass without order or shared-state dependence; failures include readable command diagnostics in console output. | `make test`, direct focused host pytest commands, image command review, and `make docker-e2e-run`. |
-| AC6 | R8 | Review and execute the main CI/CD workflow. | The stable `Docker E2E` job runs on PRs and release-branch pushes; release depends on both quality and Docker E2E; existing repository configuration blocks merge when the check fails. | Workflow review and CI execution; external ruleset proof is not required. |
-| AC7 | R9 | Review the image and documentation claims. | Commands and documentation describe Python 3.13/Linux/runner-architecture evidence, practical pins, and the explicit package/platform warranty boundaries without claiming reproducible or cross-platform proof. | Dockerfile, README, AGENTS, and specification review. |
-
-## Assumptions
-
-- Docker is available to maintainers and CI.
-- Existing repository configuration requires the stably named Docker E2E check
-  before pull-request merge.
-- GitHub-hosted `ubuntu-latest` Docker execution currently provides the expected
-  Linux `amd64` evidence.
-- Consumer dependency drift is evaluated only when configured pull-request, push,
-  or release-related workflows run; no scheduled run is required.
-- Public-service outages may block a future live-service scenario according to
-  that test's chosen behavior.
-- Platform/default timeouts and console diagnostics are sufficient for this gate.
-- Material unresolved assumptions: None.
-
-## Open Questions
-
-None.

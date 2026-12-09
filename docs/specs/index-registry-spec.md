@@ -3,10 +3,15 @@
 ## Status
 
 - State: Active
-- Revision: 2.5
-- Acceptance basis: Existing active registry, cache, and explicit source-recovery contract.
+- Revision: 2.7
+- Acceptance basis: Existing registry, cache, and explicit recovery contract;
+  maintainer-confirmed checkout-driven sync, refresh policy, and deferred
+  binding activation for sync conflict checks.
+- Accepted by / on: Ritebook maintainer / 2026-12-08 (checkout-driven sync
+  intent) and 2026-12-09 (sync conflict boundary); original contract acceptance
+  not recorded.
 - Owner: Ritebook maintainers
-- Last reviewed: 2026-10-16
+- Last reviewed: 2026-12-09
 - Implementation state: Implemented
 - Dependencies: [Shared Catalog Contract](shared-catalog-contract-spec.md)
 
@@ -30,6 +35,12 @@ each other's files.
 Legacy recovery rebuilds bindings from saved safe source locations, preserving
 registrations for retry without treating old cached bytes or paths as authority.
 
+Teams need the same catalog sources and selectors on laptops and in CI, not
+fixed skill bytes across runs. A checkout can declare those sources so sync
+does not depend on prior per-machine registration. Project-scoped bindings
+avoid reserving aliases globally; refusing conflicting global registrations
+exposes an unexpected source instead of silently choosing one.
+
 ### Current-state evidence
 
 - Ritebook supports publisher-side skill index generation through
@@ -41,8 +52,11 @@ registrations for retry without treating old cached bytes or paths as authority.
   canonical segments, duplicate paths, and mixed nodes before candidate cache or
   registry mutation.
 - The registry supports `indexes add`, `indexes list`, `skills list`, and
-  `indexes update`. The `skill_installation` slice consumes registered cached
-  indexes for `skills install` and `skills sync`.
+  `indexes update`. Direct install consumes registered cached indexes. Sync
+  uses a separate registry query that stages candidates before activating them
+  or reuses the verified bindings without selecting newer commits.
+- Project declarations use a managed registry scoped to the canonical
+  requirements-file path. Project-only aliases are absent from global listings.
 - Registry schema v2 persists source revision, branch, and exact-index digest
   and points to an immutable content-addressed cache generation.
 - [Shared Catalog Contract](shared-catalog-contract-spec.md) defines the implemented
@@ -56,10 +70,12 @@ registrations for retry without treating old cached bytes or paths as authority.
 
 - In scope: Adding and updating Git-backed publisher indexes, maintaining
   coherent registry and content-addressed cache state, listing indexes and cached
-  skills offline, alias semantics, and Git source safety.
+  skills offline, alias semantics, Git source safety, and project-scoped source
+  selection and snapshot binding for sync.
 - Out of scope: Skill installation side effects, non-Git remote indexes, live
   source refresh while listing, search or script-oriented listing formats, trust
-  signatures, and publisher schema changes.
+  signatures or approvals, policy enforcement, installation lockfiles and target
+  conventions, and publisher schema changes.
 
 ## Requirements
 
@@ -85,66 +101,22 @@ uv run ritebook indexes add \
   --alias platform-skills
 ```
 
-Ritebook distinguishes two index identifiers:
-
-- The **published name** is the canonical publisher-owned `index.name` metadata in
-  `ritebook-index.json`. Ritebook validates and preserves this value.
-- The **local alias** is the consumer-owned namespace for one registry entry. It
-  defaults to the published name and can be set with `--alias` when published
-  names collide or a different local namespace is useful.
-
-The local alias identifies registry lookups, cache paths, update selection,
-skill listing, and `<local-alias>/<skill-path>` installation references. It does
-not rewrite the published name or cached index contents. Projects sharing
-alias-based references in `ritebook.toml` or `ritebook.lock` must ensure that
-collaborators and CI register the source under the same alias.
-
-Requirements:
-
-- `ritebook-index.json` must be at the repository root.
-- Ritebook must read and validate root `ritebook-index.json` before registering
-  the index.
-- Source admission applies the shared bounded strict-JSON preflight and complete
-  closed schema-v1 semantic validation before cache or registry mutation.
-- Every `skills[].path` must contain exactly one or two non-empty safe POSIX path
-  segments: `<skill>` or `<collection>/<skill>`. Paths with three or more segments
-  are invalid legacy catalog metadata.
-- Every collection and skill segment in `skills[].path` must use the canonical
-  1–64 character Ritebook kebab-case identifier form.
-- An index must not contain both a root skill path `<name>` and a collected skill
-  path beginning `<name>/`; that would make the first segment both a skill and a
-  collection, violating schema v1.
+- Read and validate the committed root index according to R5 and use the cache
+  and registry commit protocol in R6. Apply the Git source rules in R8.
 - `indexes add`, including forced replacement, must reject a structurally invalid
   schema-v1 index before committing cache or registry state and direct the user to
   reorganize and republish the source catalog.
-- Ritebook must select the source's full Git commit object ID and read the index
-  from that commit, not from mutable working-tree contents.
-- Ritebook must compute `index_digest` as `sha256:<lowercase-hex>` over the exact
-  validated index bytes.
-- The published index must include index metadata with a canonical published
-  name.
-- If `--alias` is not provided, the local alias defaults to the published name
-  from `ritebook-index.json`.
-- If `--alias` is provided, Ritebook uses it as the local registry namespace
-  without changing the published name.
+- Default the local alias to the published name. An explicit `--alias` chooses
+  a different registry namespace without rewriting the index contents or the
+  published name.
 - Registry schema v2 persists `alias_origin = "published_name"` for the default
   and `alias_origin = "explicit"` for a supplied alias. Updates preserve both
   the origin and local alias.
-- Ritebook caches the exact validated index bytes under the local alias without
-  decode/re-encode normalization.
-- Ritebook persists the source locator and type, full `source_revision`, and
-  `index_digest` with the cached-index path.
-- Git URL sources must not contain standard-URL authority user-info. Ritebook
-  rejects username-only, password/token, and percent-encoded user-info before Git
-  execution, managed-cache creation, or persistence. Authentication uses the
-  user's SSH configuration, credential helper, or other Git-managed mechanism.
-- scp-like SSH syntax such as `git@github.com:company/internal-skills.git` remains
-  supported; its username is treated as an SSH identity, not embedded URL
-  credentials.
-- Ritebook refuses to overwrite a registered local alias without an explicit
-  replacement flag.
 
-Recommended duplicate replacement flag:
+Use the local alias for registry lookups, cache paths, listings, and qualified
+installation references. For aliases without an R10 declaration, collaborators
+and CI must register the same source under the same alias. To explicitly replace
+a registered alias under R7:
 
 ```bash
 uv run ritebook indexes add --source <git-source> --alias <alias> --force
@@ -185,12 +157,10 @@ uv run ritebook skills list --index platform-skills --registry-path /tmp/indexes
 
 Requirements:
 
-- Read selected entries from the existing local registry and their immutable
-  `cached_index_path` values.
-- Verify the exact cached bytes against each registry entry's `index_digest`
-  before UTF-8 decoding, JSON parsing, or displaying metadata.
-- Do not clone, fetch, pull, inspect publisher directories, or read `SKILL.md`.
-- Apply the shared schema-v1 catalog validation before displaying any entry.
+- Read selected entries from the local registry and validate their immutable
+  cached index bytes under R5–R6 before displaying metadata.
+- Do not invoke Git, inspect publisher directories, read
+  `SKILL.md`, mutate the registry/cache, or repair provenance.
 - List all indexes in deterministic local-alias order and skills in catalog-path
   order. Duplicate names at distinct paths remain valid.
 - Treat `--index` as a local-alias filter. Unknown aliases fail clearly.
@@ -232,36 +202,17 @@ Requirements:
 
 - Ritebook looks up the registered index by the positional local alias, never the
   publisher-owned name.
-- For a Git URL source, Ritebook fetches, pulls, or reclones as needed in its
-  managed cache.
-- For a local Git repository source, Ritebook reads the repository at the
-  remembered local path.
-- `--force` is valid with either one local alias or `--all`. For a Git URL source,
-  Ritebook clones into a fresh registry-owned path rather than trusting or
-  mutating the currently registered managed clone.
-- For a local Git repository source, `--force` re-reads the remembered clean
-  committed state but never deletes, resets, cleans, or otherwise mutates the
-  user-owned repository.
-- Ritebook selects the candidate full commit object ID after refreshing or reading
-  the source and reads root `ritebook-index.json` from that commit.
-- Ritebook validates and hashes those exact bytes before replacing the locally
-  cached copy.
-- `indexes update` applies the same one-or-two-segment schema-v1 skill-path
-  validation as `indexes add`.
+- Refresh or re-read the remembered source under R8. `--force` is valid with
+  either one local alias or `--all`.
+- Select the candidate commit after refreshing or reading the source and apply
+  R5 before replacing the locally cached copy.
 - The cached bytes, `source_revision`, `index_digest`, and registry metadata form
   one coherent logical state.
 - If refresh, revision lookup, index read, validation, hashing, or persistence
   fails, Ritebook keeps the previous coherent binding intact.
 - A forced Git URL update switches `source_cache_path` only after candidate index
-  validation, cache synchronization, and registry replacement succeed. After a
-  failed forced update, Ritebook attempts to remove its fresh unreferenced clone.
-- After a successful forced update, Ritebook attempts to remove the superseded
-  managed clone only when no remaining registry alias references that exact
-  `source_cache_path`.
-- Forced cache writing repairs the content-addressed generation even when the
-  validated digest is unchanged and the existing local bytes are damaged.
-- An over-deep candidate index is a validation failure; update preserves the
-  previously registered cache, revision, digest, and metadata.
+  validation, cache synchronization, and registry replacement succeed. R6
+  governs same-digest cache repair and cleanup of failed or superseded clones.
 - If the published name inside the refreshed `ritebook-index.json` changes,
   Ritebook keeps the local alias and records the refreshed published name.
 - `indexes update` requires exactly one target mode: `<local-alias>` or `--all`.
@@ -285,11 +236,13 @@ Requirements:
 
 ### R5 — Publisher index metadata
 
-The publisher index schema, published-name contract, and catalog path model are
-defined by the shared catalog contract. The registry validates that complete
-contract when adding, updating, or reading a cached index. It uses `index.name`
-as the default local alias while preserving the publisher-owned value separately
-when the consumer chooses `--alias`.
+Apply the complete [schema-v1 index contract](shared-catalog-contract-spec.md#r4--publisher-index-schema-v1)
+when adding, updating, or reading a cached index. On add or update, read the
+root `ritebook-index.json` from the selected full Git commit, not the working
+tree. Apply strict preflight and semantic validation before mutating the index
+cache or registry. Compute the digest over the unmodified bytes and cache them under
+[Shared Catalog Contract R6](shared-catalog-contract-spec.md#r6--source-provenance-contract).
+On a cached read, verify the recorded digest before decoding or parsing (R6).
 
 ### R6 — Local registry and cache
 
@@ -376,9 +329,11 @@ Registry provenance follows the
 - Registry snapshots use a shared POSIX lock; add, update, recovery, and cleanup
   use an exclusive lock. Acquisition is bounded and reports a busy error when
   another operation holds the lock beyond the timeout.
-- The write transaction spans reading the registry, preparing Git and cache
-  candidates, committing metadata, and cleanup. Registry code does not wait for
-  installation or contribution-checkout locks.
+- Standalone registry write transactions span reading the registry, preparing
+  Git and cache candidates, committing metadata, and cleanup. Sync does not
+  commit a candidate until R11 permits activation, which uses the same locking
+  and commit protocol. Registry code does not wait for installation or
+  contribution-checkout locks.
 - Managed clones and index generations live beneath
   `<cache-root>/registries/<registry-id>/`, where `<registry-id>` is the SHA-256
   hex of the canonical registry path. Sharing a cache root does not grant a
@@ -390,19 +345,17 @@ Registry provenance follows the
 
 - Cached indexes use content-addressed generations. Ordinary writes treat an
   existing digest path as immutable and verify its exact bytes. Explicit
-  `indexes update --force` may atomically replace that path with the validated
-  bytes to repair local corruption. The directory name is the lowercase SHA-256
-  hex from `index_digest`.
+  `indexes update --force` atomically rewrites that path with validated bytes
+  even when the digest is unchanged, so local corruption is repaired. The
+  directory name is the lowercase SHA-256 hex from `index_digest`.
 - Every cached read receives the registered digest, reads bytes, verifies the
   digest, and only then runs strict JSON and semantic validation.
 - `indexes add --force` and `indexes update` preserve the current registry's
   referenced generation while writing and synchronizing its candidate.
-- `indexes update --force` rewrites the validated content-addressed generation even
-  when its digest is unchanged, allowing damaged local bytes to be repaired before
-  the registry commit remains or becomes authoritative.
 - The deterministic registry file is the commit record. Ritebook writes and
   synchronizes a uniquely named same-directory temporary registry file, then
   atomically replaces `indexes.json` so readers see a complete old or new entry.
+  Preserve unrelated entries when updating a single alias.
 - Before replacement, the temporary registry file receives POSIX mode `0600` where
   supported so newly written user-owned registry state is private.
 - Registry readers reject legacy entries containing standard-URL user-info and
@@ -427,25 +380,13 @@ Registry provenance follows the
 
 ### R7 — Duplicate behavior
 
-- Duplicate skill names are allowed across indexes.
-- Duplicate skill names are also allowed within an index when their relative
-  skill paths differ, such as `backend/code-review` and `frontend/code-review`.
-- Valid relative skill paths contain one segment (`<skill>`) or two segments
-  (`<collection>/<skill>`). Consumer validation rejects an index that uses the
-  same first segment as both a root skill and a collection.
-- A skill's relative `path` is its identity and resolution key within an index;
-  `skills[].name` is metadata and is not a fallback selector.
-- Consumer validation rejects C0 controls (`U+0000`–`U+001F`), DEL (`U+007F`),
-  and C1 controls (`U+0080`–`U+009F`) in `skills_root`, `skills[].path`,
-  `skills[].skill_file`, and `skills[].description`. Existing ASCII identifier
-  validation provides the same protection for index and skill names.
-- Valid Unicode descriptions outside those control ranges are preserved unchanged.
-- The local alias plus relative skill path is the namespace boundary.
-- Installation references skills as `<local-alias>/<skill-path>` in the
-  separate `skill_installation` slice.
-- Duplicate local aliases are not allowed unless the user explicitly
-  replaces the existing registration.
-- Local `--alias` exists primarily to resolve published-name collisions.
+- Refuse a duplicate local alias unless `indexes add --force` explicitly
+  replaces the registration. Distinct local aliases may use the same published
+  name.
+- Scope each skill to its local alias and
+  [canonical catalog path](shared-catalog-contract-spec.md#r3--catalog-structure).
+  Identical names at distinct paths or in different indexes are valid;
+  `skills[].name` is not a fallback selector.
 
 ### R8 — Git source behavior
 
@@ -453,7 +394,8 @@ Registry provenance follows the
 
 - Ritebook manages its own cached clone.
 - `indexes add` clones the repository into Ritebook's cache area.
-- `indexes update` refreshes that managed clone from the remote.
+- `indexes update` refreshes that managed clone from the remote by fetching,
+  pulling, or recloning as needed.
 - `indexes update --force` clones the remembered source into a fresh uniquely named
   registry-owned path, validates and caches from that clone, then atomically
   switches the registry binding. It does not delete the prior clone while another
@@ -472,7 +414,8 @@ Registry provenance follows the
   credential helpers, or configured Git access.
 - Standard URLs containing authority user-info are rejected before Git or
   filesystem mutation. This includes username-only, password/token, and
-  percent-encoded forms; scp-like SSH sources remain supported.
+  percent-encoded forms; scp-like SSH sources remain supported because the
+  username is an SSH identity, not embedded URL credentials.
 - The CLI redacts credentials from source identifiers, then renders terminal
   control characters as visible, deterministic escapes. Remembered sources
   cannot inject output lines or ANSI formatting.
@@ -507,7 +450,7 @@ uv run ritebook indexes update --all [--force]
 uv run ritebook indexes list
 ```
 
-Potential test/automation path overrides:
+Supported path overrides for tests and automation:
 
 ```bash
 uv run ritebook indexes add \
@@ -554,194 +497,71 @@ ritebook: error: unsupported index schema_version: 2
 Failed to update 1 index(es): platform-skills
 ```
 
-## Implementation and Verification Evidence
+### R10 — Project-declared source selection and isolation
 
-### Project structure
+- For repository sync only, accept a source declaration keyed by the same local
+  alias as the qualified skill reference. The declaration supplies a portable
+  remote Git URL and may specify a branch. Validate declarations before source
+  access: require canonical aliases, reject credential-bearing URLs, local
+  paths, and executable Git transports, and apply R8 and the shared trust rules.
+  A branch selects a Git branch, not a tag, commit, or arbitrary revision.
+- The selected requirements file defines the project scope. Its canonical path
+  identifies the project bindings so a different checkout or selected file
+  cannot inherit them merely by using the same alias. Persist generated
+  bindings and cached index bytes in Ritebook-managed state outside the checkout.
+  Apply R5–R6 to the project binding. Do not write to the user-level registry or
+  expose project-only aliases in global `indexes list`.
+- Before fetching any referenced catalog, compare each referenced project alias
+  with the corresponding entry in the user-level registry selected for the run.
+  If the registered source type or stored locator differs from the declared one,
+  fail non-interactively with the alias and instructions to resolve the
+  registration or project declaration. Do not infer equivalence between
+  different locators, change either binding, or let force bypass the conflict.
+- A matching global registration does not determine the project's branch or
+  replace its project binding. An alias without a project declaration continues
+  to resolve through the selected user-level registry; do not reuse a leftover
+  project binding for it. Sync neither registers nor fetches unreferenced
+  declarations.
 
-- [`src/ritebook/features/index_registry/application/`](../../src/ritebook/features/index_registry/application/)
-  owns use cases, ports, DTOs, and application errors.
-- [`src/ritebook/features/index_registry/adapters/`](../../src/ritebook/features/index_registry/adapters/)
-  owns the feature CLI and outbound I/O.
-- [Registry unit tests](../../tests/unit/features/index_registry/) exercise pure
-  parsing and use cases through fakes. [Registry integration tests](../../tests/integration/features/index_registry/)
-  exercise filesystem and Git adapters. [E2E tests](../../tests/e2e/) cover installed CLI workflows.
-- `src/ritebook/adapters/inbound/cli/parser.py` defines command arguments;
-  `src/ritebook/adapters/inbound/cli/adapter.py` dispatches to feature CLI facades;
-  `src/ritebook/cli.py` wires dependencies.
+### R11 — Refresh or reuse a declared catalog snapshot
 
-Publisher catalog metadata lives in
-`src/ritebook/features/publisher/domain/catalog.py`; its JSON writer lives in
-`src/ritebook/features/publisher/adapters/outbound/json_index/writer.py`.
-
-### Conventions
-
-- Keep Git operations, filesystem access, JSON parsing, and user config/cache
-  paths in adapters or composition root.
-- Keep application use cases independent of Git, JSON, and filesystem details.
-- Use application-owned DTOs for commands, results, cached index metadata, and
-  index source metadata.
-- Validate external inputs at adapter boundaries.
-- Do not log or print secrets, credentials, repository contents, or raw skill
-  file contents.
-- Use deterministic JSON output for registry/cache files.
-- Use injected clocks for timestamps in tests.
-
-### Testing strategy
-
-#### Publisher index metadata tests
-
-- Publisher output includes index metadata with a valid published name.
-- Generated JSON remains deterministic except for timestamp.
-- Missing or invalid published names are rejected where appropriate.
-
-#### Add index application tests
-
-- Adds a Git URL source and caches validated index contents.
-- Adds a local Git repository source and caches validated index contents.
-- Persists the candidate commit and exact-index digest as one binding.
-- Rejects dirty local repositories before caching or registry mutation.
-- Uses the published name as the default local alias.
-- Allows a local alias without changing the published name.
-- Refuses duplicate local aliases without `force`.
-- Replaces duplicate local aliases with `force`.
-
-#### Update index application tests
-
-- Refreshes a registered Git URL source.
-- Refreshes a registered local Git repository source.
-- Updates cached index contents and metadata when validation succeeds.
-- Preserves the existing coherent cache/revision/digest binding when refresh,
-  validation, or persistence fails.
-- Fails clearly for unknown local aliases.
-- Requires either `--name` or `--all`, but not both.
-- Refreshes all registered indexes when requested.
-- Continues after per-index failures during all-index updates and reports failed
-  local aliases.
-- Propagates `--force` for one-alias and all-alias updates.
-- Rebuilds Git URL sources through fresh managed clones and repairs cached index
-  bytes even when the validated digest is unchanged.
-- Preserves the prior coherent binding and discards the fresh candidate when a
-  forced update fails.
-- Discards a superseded managed clone only when no other registry alias references
-  its exact path, while never discarding a local repository source.
-- Legacy recovery integration tests exercise one-alias and all-alias forced
-  rebuilding for Git URLs and local repositories, partial failure and retry, and
-  empty registries. Filesystem tests cover unsafe sources, duplicate aliases,
-  malformed entries, and failed registry replacement. Docker E2E verifies the
-  installed CLI's legacy rejection, explicit recovery, and subsequent listing.
-
-#### List indexes application tests
-
-- Lists registered index summaries in deterministic local-alias order.
-- Returns an empty result for an empty registry.
-
-#### List skills tests
-
-- Application tests cover all-index and filtered listing, deterministic ordering,
-  duplicate names at distinct paths, empty results, unknown aliases, provenance
-  verification, and the absence of Git calls.
-- Cached-index reader tests cover schema-v1 validation, required descriptions,
-  unsafe paths, control characters, digest mismatches, and ordinary Unicode.
-- CLI tests cover argument mapping, stable tree output, opt-in descriptions,
-  visible control escapes, empty output, and concise errors.
-
-#### Adapter tests
-
-- JSON index reader rejects invalid JSON, missing root metadata, unsupported schema
-  versions, missing `skills`, malformed entries, absolute paths, and `..`
-  traversal paths.
-- JSON index reader accepts root and collected skill paths and rejects schema-v1
-  paths with three or more segments or a mixed root-skill/collection path set.
-- Filesystem registry writes deterministic `indexes.json` and preserves unrelated
-  entries.
-- Index cache writes complete synchronized `ritebook-index.json` generations
-  before registry metadata can reference them.
-- Content-addressed cache generations preserve the registry-referenced bytes until
-  the registry commit succeeds and recover abandoned adapter-owned artifacts on the
-  next mutation.
-- Ordinary registry readers reject schema-v1 registries and missing provenance;
-  cache readers detect digest mismatches.
-- Git adapter invokes Git non-interactively and reports clone/fetch failures
-  clearly.
-- Git adapter forced refreshes use fresh registry-owned clone paths and cleanup
-  rejects paths outside the expected managed-clone namespace.
-- Index cache forced writes replace damaged bytes at an existing validated
-  content-addressed path.
-- Git adapter rejects standard-URL user-info before Git or managed-cache mutation,
-  preserves scp-like SSH support, and does not expose credential-bearing Git
-  output.
-- Registry persistence rejects unsafe source values and writes replacement state
-  with POSIX mode `0600` where supported.
-
-#### CLI tests
-
-- `indexes add` maps CLI args into application command DTOs.
-- `indexes update` maps CLI args into application command DTOs.
-- `indexes update --all` maps CLI args into application command DTOs.
-- `indexes update` rejects missing or conflicting target modes.
-- `indexes list` maps CLI args into application command DTOs.
-- `skills list` maps filtering, registry-path, and description flags into its
-  application command DTO.
-- `indexes list` prints deterministic non-empty output and a concise empty
-  registry message.
-- `indexes list` defensively removes URL user-info from displayed sources.
-- Success output includes local alias and skill count.
-- Error output is concise and user-facing.
-
-### Commands and validation
-
-Run focused tests through the Makefile, then the complete verification gate:
-
-```bash
-PYTEST_ADDOPTS='tests/unit/features/index_registry tests/integration/features/index_registry tests/unit/adapters/inbound/cli/test_adapter.py' make test
-make verify
-```
+- Normal sync may contact a referenced declared source on the first run, with
+  no separate approval or manual registration. Use Git-managed authentication
+  under R8. Select the declared branch or, if omitted, the remote's current
+  default branch. Determine the default during normal refresh, not from stale
+  local registry metadata. If the branch cannot be determined or read, fail
+  without falling back to another branch or a stale snapshot.
+- For normal sync, expose a verified refresh candidate before registering or
+  advancing its binding. Read the committed root index, verify it under R5,
+  and supply the candidate's exact index bytes or verified cache generation,
+  commit, index digest, and canonical branch to installation. Apply this
+  boundary to both project and global bindings selected by sync. Candidate
+  preparation may fetch objects and prepare immutable cache content without
+  changing the selected binding or invalidating its referenced state.
+- Activate candidates through the R6 commit protocol only after installation
+  confirms the full target set under
+  [Skill Installation R2–R3](skill-installation-spec.md#r2--requirements-and-portable-target-identity).
+  Without that confirmation, leave existing bindings unchanged and absent ones
+  unregistered. Preserve the previous coherent binding on failures before its
+  commit point under R6. This sync-specific boundary does not change standalone
+  `indexes add` or `indexes update`, or add batch-wide registry rollback.
+- On a skip-refresh request, validate and reuse an existing project binding that
+  matches the declared source and any explicit branch. Verify the cached index
+  under R5–R6. Do not discover the current remote default, refresh branch heads
+  for selection, or create or advance a catalog binding. Retrieval of the exact
+  bound commit remains permitted under R8; never substitute newer content.
+  If the binding is missing, mismatched, or unverifiable, fail with guidance to
+  run normal sync. If the bound commit cannot be retrieved, report that failure.
 
 ## Constraints and Execution Boundaries
 
-### Binding constraints
-
-- Support `indexes add` and `indexes update` for index registration and refresh.
-- Support `indexes list` for registered index metadata.
-- Support offline `skills list` browsing from verified cached indexes.
-- Support both Git URLs and local Git repository paths.
-- Require root-level `ritebook-index.json`.
-- Cache the current index contents locally.
-- Bind cached index contents to the selected full Git commit and exact-index
-  SHA-256 digest according to
-  [Shared Catalog Contract](shared-catalog-contract-spec.md).
-- Use publisher index metadata as the default local alias.
-- Allow `--alias` to resolve published-name collisions without rewriting
-  publisher metadata.
-- Namespace skills by local alias and relative skill path.
-- Validate that every cached schema-v1 skill path has the form `<skill>` or
-  `<collection>/<skill>` at add, update, and cached-index read boundaries.
-- Preserve the previous cached index when `indexes update` fails validation.
-- Reject dirty local Git repositories before binding an index.
-- Continue after per-index failures during `indexes update --all`.
-
-### Changes requiring specification approval
-
-- Adding installation behavior to the registry slice; installation remains
-  governed by `skill-installation-spec.md`.
-- Adding remote non-Git HTTP indexes.
-- Adding trust signatures, approvals, lockfiles, or policy enforcement.
-- Changing install path conventions.
-
-### Exclusions and prohibited behavior
-
-- Assume an index file outside the repository root for this milestone.
-- Mutate user-owned local repositories during add/update.
-- Infer missing provenance from a mutable branch, tag, or working-tree `HEAD`.
-- Print secrets, Git credentials, raw index contents, or raw skill file contents
-  in errors.
-- Treat duplicate skill names across different indexes or at distinct paths in one
-  index as an error.
-- Read live Git sources, mutate registry/cache state, or repair provenance while
-  listing skills.
-- Read raw `SKILL.md` contents while listing skills.
-- Add installation side effects, live refresh, script-oriented output formats, or
-  search behavior to `skills list` without an approved specification change.
+- The registry may mutate only its own state and managed cache. It never writes
+  installation state or mutates a user-owned Git repository. Installation paths
+  and ownership are governed by [Skill Installation](skill-installation-spec.md).
+- Apply [Shared Catalog Contract R7](shared-catalog-contract-spec.md#r7--shared-trust-and-path-rules)
+  at input and diagnostic boundaries. Run Git non-interactively; keep Git,
+  filesystem, JSON, and user-state path handling in adapters or the composition
+  root under [repository policy](../../AGENTS.md#architecture-boundaries).
 
 ## Acceptance Checks
 
@@ -756,18 +576,58 @@ make verify
 | AC7 | R6 | Write a candidate cache generation and registry replacement, including simulated failures, forced repair, and concurrent readers. | Cache generations remain content-addressed and immutable during ordinary writes; explicit force repair may replace damaged bytes with validated bytes at the same digest path; the synchronized registry file is the atomic commit record; failed candidates do not invalidate referenced state. | Filesystem registry and index-cache tests. |
 | AC8 | R7 | Register duplicate published names or skill names at distinct aliases or paths. | Distinct local aliases and catalog paths remain valid; only duplicate local aliases require refusal or explicit replacement. | Application and reader duplicate tests. |
 | AC9 | R8 | Use Git URL and local repository sources, including dirty, missing, detached, unavailable, or credential-bearing cases. | Ritebook uses committed objects without mutating user repositories, rejects unsafe or unavailable state, and never infers required provenance from mutable refs. | Git-source adapter tests. |
-| AC10 | R9 | Invoke each documented registry and skill-list command and path override. | Arguments map to the owning use case and produce concise documented success or actionable error output. | CLI parser and adapter tests. |
-| AC11 | R1-R9 | Run the documented implementation handoff gates. | Formatting, linting, type checking, import contracts, non-E2E tests, package build, and Docker E2E all succeed. | Commands recorded under Implementation and Verification Evidence. |
+| AC10 | R9 | Invoke the documented registry and skill-list commands with default and overridden paths; try update with a positional alias, `--all`, both, or neither. | Commands use the selected paths. Update accepts exactly one target mode. Success reports the documented counts or empty result, and errors are actionable without exposing credentials or raw input. | CLI parser and adapter tests. |
 | AC12 | R4, R6 | Force-update a schema-v1 registry, including partial failure and retry. | Saved aliases and safe sources rebuild into validated schema-v2 bindings; failed registrations remain saved; legacy paths stay untouched; ordinary reads remain strict. | Recovery integration, filesystem boundary, and installed-wheel Docker E2E tests. |
 | AC13 | R6 | Hold a registry writer lock, then attempt another snapshot; derive cache paths for two registries sharing one alias and cache root. | The competing read fails busy after its bounded timeout; each registry receives a distinct cache namespace derived from its canonical path. | Filesystem registry lock tests and adapter-level cache-path checks. |
+| AC14 | R10, R11 | Resolve a declared alias in two checkouts with no global registration. Inspect global listings and the checkout trees, then remove a declaration and try to resolve again. | Each checkout obtains its own verified binding; no global alias or checkout bookkeeping is created. The removed declaration's cached binding is not used as a fallback. | Registry-port and local-Git/filesystem integration checks. |
+| AC15 | R10 | Try a conflicting global locator in normal and skip-refresh sync, with and without force. Then try a matching global locator. | A mismatch fails before fetching any catalog or changing either binding and reports the alias and remediation. A match does not override project branch selection or mutate the global registration. | Boundary and local-Git integration checks with recorded Git calls and registry snapshots. |
+| AC16 | R10, R11 | In separate runs, supply invalid declarations, include a valid unused declaration, refresh a named or default branch, change the remote default, and make the selected branch unavailable. | Invalid declarations fail before Git; unused sources are not contacted. An explicit branch wins over the default. An omitted branch follows the remote default on each normal refresh. Failure does not switch branches or advance a previous binding. | Declaration validation and local-Git integration checks. |
+| AC17 | R11 | Request skip-refresh with an upstream-advanced catalog, with its previously selected Git object absent, and with a missing, mismatched, or damaged binding. | No catalog refresh or branch discovery occurs. Only the exact bound commit may be retrieved; the binding does not advance. Missing or invalid bindings fail with normal-sync guidance; unavailable exact content fails safely. | Recording Git adapter and local-Git integration checks. |
+| AC18 | R11 | Prepare sync candidates for a previously unregistered project alias and a registered global alias. Withhold activation after a target conflict, then verify the successful activation path separately. | Both verified candidates are available to installation before activation. A rejected target set leaves the project alias unregistered and the global binding unchanged and usable. A passing target check permits activation through R6. | Registry-port and local-Git/filesystem integration checks with binding and cache snapshots. |
 
 ## Assumptions
 
-- Git URLs and clean local Git repositories remain the supported index sources.
-- Publisher schema version `1` and the shared commit-and-digest binding remain the
-  compatibility baseline.
-- Material unresolved assumptions: None.
+None. Supported Git sources and the shared provenance binding are requirements.
 
 ## Open Questions
 
 None.
+
+## Revision and Handoff Notes
+
+Revision `2.7` supersedes `2.6` and adds deferred activation to R11 for both
+declared and globally registered sync aliases. The manual registration workflow
+remains supported. The installation spec owns the
+[requirements-file syntax](skill-installation-spec.md#r2--requirements-and-portable-target-identity)
+and [sync CLI behavior](skill-installation-spec.md#r12--checkout-driven-sync-and-refresh-control).
+The publisher index and shared provenance contract do not change.
+
+For a registry change, check the affected requirements against the shared catalog
+contract and use the focused tests and repository gate below.
+
+**Implementation handoff gate (`AC11`).** Use the commands under
+[Commands and validation](#commands-and-validation) to check formatting, lint,
+types, import contracts, non-E2E tests, package builds, and Docker E2E.
+
+### Implementation and Verification Evidence
+
+The [registry slice](../../src/ritebook/features/index_registry/) owns the use
+cases and Git, registry, cache, and index-reader adapters. The publisher's
+schema-v1 output is covered by the [publisher spec](publisher-spec.md).
+
+| Checks | Evidence |
+| --- | --- |
+| AC1–AC6, AC8–AC9 | [Registry unit tests](../../tests/unit/features/index_registry/) exercise use cases and index parsing. [Registry integration tests](../../tests/integration/features/index_registry/) exercise real Git and filesystem boundaries. Use injected clocks to verify timestamps. |
+| AC7, AC13 | [Registry and cache adapter tests](../../tests/integration/features/index_registry/adapters/outbound/) exercise snapshot locking, isolated cache paths, commit failures, and interrupted cleanup. |
+| AC3–AC4, AC10 | [CLI adapter tests](../../tests/unit/adapters/inbound/cli/test_adapter.py) and [installed CLI workflows](../../tests/e2e/test_cli_workflows.py). |
+| AC12 | [Recovery integration tests](../../tests/integration/test_index_registry_recovery.py) and [installed CLI legacy recovery](../../tests/e2e/test_index_registry_recovery_workflow.py). |
+| AC14–AC18 | [Sync catalog integration tests](../../tests/integration/test_sync_catalogs.py) and the [installed-wheel sync workflow](../../tests/e2e/test_sync_catalog_workflow.py) exercise project scope, global conflicts, branch selection, exact reuse, and deferred activation. |
+
+#### Commands and validation
+
+Run focused tests through the Makefile, then the complete verification gate:
+
+```bash
+PYTEST_ADDOPTS='tests/unit/features/index_registry tests/integration/features/index_registry tests/integration/test_sync_catalogs.py tests/unit/adapters/inbound/cli/test_adapter.py' make test
+make verify
+```

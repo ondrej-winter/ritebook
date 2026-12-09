@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
-from pathlib import Path, PurePath
+from itertools import pairwise
+from pathlib import PurePath, PurePosixPath
 from typing import TYPE_CHECKING
 
 from ritebook.features.skill_installation.application.dtos import (
@@ -15,6 +15,8 @@ from ritebook.features.skill_installation.application.dtos import (
     OwnedInstallation,
     ReconciliationIssue,
     SkillReference,
+    require_portable_sync_target,
+    sync_target_id,
 )
 from ritebook.features.skill_installation.application.errors import (
     CommittedSkillMetadataMismatchError,
@@ -23,6 +25,7 @@ from ritebook.features.skill_installation.application.errors import (
     InstallationPersistenceError,
     InvalidSkillReferenceError,
     SkillInstallationError,
+    SkillSourceResolutionError,
     UndefinedInstallTargetError,
     UnknownInstallIndexError,
     UnknownInstallSkillError,
@@ -45,16 +48,17 @@ if TYPE_CHECKING:
         RegisteredSkillIndex,
         ResolvedSkillSource,
         SkillRequirement,
+        SkillRequirements,
         StagedSkillTree,
+        SyncCatalog,
     )
     from ritebook.features.skill_installation.application.ports import (
         CommittedSkillValidatorPort,
-        IndexRefresherPort,
         InstallationStatePort,
         RequirementsReaderPort,
-        SkillCatalogPort,
         SkillInstallerPort,
         SkillSourcePort,
+        SyncCatalogPort,
         SyncWriterPort,
     )
 
@@ -104,8 +108,7 @@ class InstallFromRequirements(InstallFromRequirementsPort):
         self,
         *,
         requirements_reader: RequirementsReaderPort,
-        index_refresher: IndexRefresherPort,
-        catalog: SkillCatalogPort,
+        catalog: SyncCatalogPort,
         source_resolver: SkillSourcePort,
         committed_skill_validator: CommittedSkillValidatorPort,
         installer: SkillInstallerPort,
@@ -114,7 +117,6 @@ class InstallFromRequirements(InstallFromRequirementsPort):
     ) -> None:
         """Initialize reconciliation orchestration dependencies."""
         self._requirements_reader = requirements_reader
-        self._index_refresher = index_refresher
         self._catalog = catalog
         self._source_resolver = source_resolver
         self._committed_skill_validator = committed_skill_validator
@@ -130,6 +132,7 @@ class InstallFromRequirements(InstallFromRequirementsPort):
         requirements = self._requirements_reader.read_requirements(
             command.requirements_file,
         )
+        resolved = _preflight_requirements(requirements, command.requirements_file)
         paths = self._state.sync_paths(
             requirements_file=command.requirements_file,
             lockfile_path=command.lockfile_path,
@@ -141,21 +144,22 @@ class InstallFromRequirements(InstallFromRequirementsPort):
         try:
             lockfile_snapshot = self._state.read_lockfile_ownership(
                 paths.lockfile_path,
-                requirements_file=command.requirements_file,
+                requirements_file=paths.requirements_file,
             )
             ownership = lockfile_snapshot.entries
-            aliases = _referenced_aliases(requirements.skills)
-            for alias in aliases:
-                self._index_refresher.refresh(alias, command.registry_path)
-
+            aliases = tuple(sorted({item.reference.index_name for item in resolved}))
+            declared_aliases = frozenset(index.alias for index in requirements.indexes)
             with ExitStack() as source_stack:
-                desired = self._desired_installations(
-                    command,
-                    requirements.skills,
-                    requirements.targets,
-                    source_stack,
-                )
-                _reject_conflicting_targets(desired)
+                with self._catalog.prepare(command, requirements, aliases) as selection:
+                    desired = self._desired_installations(
+                        resolved,
+                        selection.catalogs,
+                        source_stack,
+                        paths.target_root,
+                        reuse_project=declared_aliases if command.skip_refresh else frozenset(),
+                    )
+                    _reject_conflicting_targets(tuple(item.planned_target.canonical_target for item in desired))
+                    selection.activate()
                 ownership_by_target = {entry.canonical_target: entry for entry in ownership}
                 desired_outcome = self._reconcile_desired(
                     desired,
@@ -183,9 +187,7 @@ class InstallFromRequirements(InstallFromRequirementsPort):
                     final_entries,
                     final_issues,
                     paths.lockfile_path,
-                    requirements_file=_portable_requirements_file(
-                        command.requirements_file,
-                    ),
+                    requirements_file=paths.requirements_reference,
                 )
                 self._writer.write_lockfile(lockfile)
         except BaseException as err:
@@ -303,52 +305,42 @@ class InstallFromRequirements(InstallFromRequirementsPort):
 
     def _desired_installations(
         self,
-        command: InstallFromRequirementsCommand,
-        requirements: tuple[SkillRequirement, ...],
-        target_bases: dict[str, str],
+        requirements: tuple[_ResolvedRequirement, ...],
+        catalogs: tuple[SyncCatalog, ...],
         source_stack: ExitStack,
+        target_root: str,
+        *,
+        reuse_project: frozenset[str],
     ) -> tuple[_DesiredInstall, ...]:
-        root = Path(command.requirements_file).expanduser().resolve(strict=False).parent
-        seen_requirements: set[str] = set()
+        root = PurePath(target_root)
+        catalog_by_alias = {catalog.index.name: catalog for catalog in catalogs}
         sources: dict[str, ResolvedSkillSource] = {}
         selected: list[_SelectedInstall] = []
 
-        for requirement in requirements:
-            if requirement.name in seen_requirements:
-                raise DuplicateSkillRequirementError(requirement.name)
-            seen_requirements.add(requirement.name)
-            try:
-                reference = SkillReference.parse(requirement.name)
-            except ValueError as err:
-                raise InvalidSkillReferenceError(str(err)) from err
-            resolved = _resolve_requirement(
-                reference,
-                requirement,
-                target_bases,
-                command.requirements_file,
-            )
-            index = self._catalog.get_index(reference.index_name, command.registry_path)
-            if index is None:
+        for resolved in requirements:
+            reference = resolved.reference
+            catalog = catalog_by_alias.get(reference.index_name)
+            if catalog is None:
                 raise UnknownInstallIndexError(reference.index_name)
+            index = catalog.index
             source = sources.get(index.name)
             if source is None:
-                source = source_stack.enter_context(
-                    self._source_resolver.open_source(index),
-                )
+                try:
+                    source = source_stack.enter_context(self._source_resolver.open_source(index))
+                except SkillSourceResolutionError as err:
+                    if index.name in reuse_project:
+                        msg = f"unable to verify project source for {index.name}; run normal skills sync"
+                        raise SkillSourceResolutionError(msg) from err
+                    raise
                 sources[index.name] = source
-            skills, expands_collection = _find_skills(
-                reference,
-                self._catalog.read_skills(
-                    index.cached_index_path,
-                    index.index_digest,
-                ),
-            )
+            skills, expands_collection = _find_skills(reference, catalog.skills)
             if resolved.uses_target_path and expands_collection:
                 msg = "A collection selector must use target, not target_path."
                 raise InvalidSkillReferenceError(msg)
             for skill in skills:
                 exact_reference = _reference_for_skill(resolved, skill)
                 portable_target = _portable_target(resolved, exact_reference)
+                self._source_resolver.materialize_skill(index, source, skill)
                 committed_header = self._committed_skill_validator.validate(
                     source,
                     skill,
@@ -381,15 +373,35 @@ class InstallFromRequirements(InstallFromRequirementsPort):
         )
 
 
-def _referenced_aliases(
-    requirements: tuple[SkillRequirement, ...],
-) -> tuple[str, ...]:
+def _preflight_requirements(
+    requirements: SkillRequirements,
+    requirements_file: str,
+) -> tuple[_ResolvedRequirement, ...]:
+    seen: set[str] = set()
+    resolved: list[_ResolvedRequirement] = []
+    predictable: list[str] = []
+    bases: list[str] = []
     try:
-        return tuple(
-            sorted({SkillReference.parse(requirement.name).index_name for requirement in requirements}),
-        )
+        for requirement in requirements.skills:
+            if requirement.name in seen:
+                raise DuplicateSkillRequirementError(requirement.name)
+            seen.add(requirement.name)
+            reference = SkillReference.parse(requirement.name)
+            item = _resolve_requirement(reference, requirement, requirements.targets, requirements_file)
+            resolved.append(item)
+            if item.uses_target_path or "/" in reference.skill_path:
+                predictable.append(_portable_target(item, reference))
+            else:
+                # Whether the selector is exact or a collection, every resulting
+                # target is a child of the target base.
+                bases.append(item.target_base)
     except ValueError as err:
         raise InvalidSkillReferenceError(str(err)) from err
+    _reject_conflicting_targets(tuple(predictable))
+    for path in predictable:
+        if any(_is_prefix(_target_parts(path), _target_parts(base)) for base in bases):
+            raise DuplicateInstallTargetError(path)
+    return tuple(resolved)
 
 
 def _resolve_requirement(
@@ -413,7 +425,7 @@ def _resolve_requirement(
         uses_target_path = False
     return _ResolvedRequirement(
         reference=reference,
-        target_base=target_base,
+        target_base=require_portable_sync_target(target_base),
         target_ref=target_ref,
         uses_target_path=uses_target_path,
     )
@@ -426,16 +438,8 @@ def _portable_target(
     if resolved.uses_target_path and reference == resolved.reference:
         value = resolved.target_base
     else:
-        value = str(PurePath(resolved.target_base, reference.skill_name))
-    path = Path(value)
-    if path.is_absolute() or ".." in path.parts:
-        msg = f"sync target must be a portable relative path: {value}"
-        raise InvalidSkillReferenceError(msg)
-    normalized = PurePath(value).as_posix()
-    if normalized in {"", "."}:
-        msg = f"sync target must be a portable relative path: {value}"
-        raise InvalidSkillReferenceError(msg)
-    return normalized
+        value = PurePosixPath(resolved.target_base, reference.skill_name).as_posix()
+    return require_portable_sync_target(value)
 
 
 def _find_skills(
@@ -473,19 +477,21 @@ def _is_immediate_collection_child(path: str, collection: str) -> bool:
     return catalog_path.kind is CatalogPathKind.COLLECTION_CHILD and catalog_path.collection == collection
 
 
-def _reject_conflicting_targets(desired: tuple[_DesiredInstall, ...]) -> None:
-    seen: list[_DesiredInstall] = []
-    for item in desired:
-        if any(_targets_overlap(item, other) for other in seen):
-            raise DuplicateInstallTargetError(item.portable_target)
-        seen.append(item)
+def _reject_conflicting_targets(paths: tuple[str, ...]) -> None:
+    ordered = sorted((_target_parts(path), path) for path in paths)
+    for (parts, _), (next_parts, next_path) in pairwise(ordered):
+        if _is_prefix(parts, next_parts):
+            raise DuplicateInstallTargetError(next_path)
 
 
-def _targets_overlap(first: _DesiredInstall, second: _DesiredInstall) -> bool:
-    first_parts = PurePath(first.planned_target.canonical_target).parts
-    second_parts = PurePath(second.planned_target.canonical_target).parts
-    shared_length = min(len(first_parts), len(second_parts))
-    return first_parts[:shared_length] == second_parts[:shared_length]
+def _is_prefix(parts: tuple[str, ...], descendant: tuple[str, ...]) -> bool:
+    return parts == descendant[: len(parts)]
+
+
+def _target_parts(path: str) -> tuple[str, ...]:
+    # Sync declarations and their lock state must also work on case-insensitive
+    # filesystems, so distinguish no targets by capitalization alone.
+    return tuple(part.casefold() for part in PurePath(path).parts)
 
 
 def _owned_entry(
@@ -498,7 +504,7 @@ def _owned_entry(
         index_name=item.reference.index_name,
         skill_name=item.reference.skill_name,
         target=item.portable_target,
-        target_id=_target_id(item.portable_target),
+        target_id=sync_target_id(item.portable_target),
         canonical_target=item.planned_target.canonical_target,
         source=item.source.source,
         source_type=item.source.source_type,
@@ -526,12 +532,3 @@ def _issue(code: str, item: _DesiredInstall, detail: str) -> ReconciliationIssue
         requirement=item.reference.requirement,
         detail=detail,
     )
-
-
-def _target_id(value: str) -> str:
-    return f"sha256:{hashlib.sha256(value.encode()).hexdigest()}"
-
-
-def _portable_requirements_file(value: str) -> str:
-    path = Path(value).expanduser()
-    return path.name if path.is_absolute() else PurePath(value).as_posix()

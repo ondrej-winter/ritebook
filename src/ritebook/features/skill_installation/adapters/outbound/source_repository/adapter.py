@@ -3,95 +3,127 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import subprocess
-import tarfile
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 
+from ritebook.adapters.outbound.git.tracked_tree import (
+    GitTrackedTreeError,
+    export_tracked_tree,
+    offline_git_environment,
+)
 from ritebook.features.skill_installation.application.dtos import (
-    RegisteredSkillIndex,
     ResolvedSkillSource,
 )
 from ritebook.features.skill_installation.application.errors import (
     SkillSourceResolutionError,
 )
+from ritebook.shared_kernel import validate_portable_relative_posix_path
+
+if TYPE_CHECKING:
+    from ritebook.features.skill_installation.application.dtos import InstallableSkill, RegisteredSkillIndex
 
 GIT_URL_SOURCE_TYPE = "git_url"
 LOCAL_GIT_REPO_SOURCE_TYPE = "local_git_repo"
 GitRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[bytes]]
-SnapshotExporter = Callable[[Path, str, Path], None]
 
 
 class SourceRepositoryAdapter:
     """Verify provenance and expose a temporary snapshot of the bound commit."""
 
-    def __init__(
-        self,
-        runner: GitRunner | None = None,
-        *,
-        exporter: SnapshotExporter | None = None,
-    ) -> None:
+    def __init__(self, runner: GitRunner | None = None) -> None:
         """Initialize injectable read-only Git operations."""
         self._runner = runner or _run_git
-        self._exporter = exporter or _export_git_snapshot
 
     @contextmanager
     def open_source(
         self,
         index: RegisteredSkillIndex,
     ) -> Generator[ResolvedSkillSource]:
-        """Verify both index copies and yield the exact bound commit snapshot."""
+        """Verify both index copies before exposing a private snapshot workspace."""
         self._verify_cached_index(index)
         repository_path = self._repository_path(index)
         self._require_bound_commit(repository_path, index)
         self._verify_committed_index(repository_path, index)
 
         try:
-            with TemporaryDirectory(prefix="ritebook-source-") as temporary_path:
-                snapshot_path = Path(temporary_path)
-                self._exporter(repository_path, index.source_revision, snapshot_path)
-                yield ResolvedSkillSource(
-                    source=index.source,
-                    source_type=index.source_type,
-                    repository_path=str(snapshot_path),
-                    source_revision=index.source_revision,
-                    source_branch=index.source_branch,
-                    index_digest=index.index_digest,
-                )
-        except SkillSourceResolutionError:
-            raise
-        except (OSError, subprocess.SubprocessError, tarfile.TarError) as err:
-            msg = "unable to materialize the bound source commit"
+            scratch = TemporaryDirectory(prefix="ritebook-source-")
+        except OSError as err:
+            msg = "unable to create a private workspace for the selected commit"
+            raise SkillSourceResolutionError(msg) from err
+        with scratch as temporary_path:
+            yield ResolvedSkillSource(
+                source=index.source,
+                source_type=index.source_type,
+                repository_path=str(Path(temporary_path).resolve()),
+                source_revision=index.source_revision,
+                source_branch=index.source_branch,
+                index_digest=index.index_digest,
+            )
+
+    def materialize_skill(
+        self,
+        index: RegisteredSkillIndex,
+        source: ResolvedSkillSource,
+        skill: InstallableSkill,
+    ) -> None:
+        """Read only the selected skill's exact committed regular tree."""
+        try:
+            root = validate_portable_relative_posix_path(
+                skill.source_root,
+                field_name="skill source root",
+                allow_current_directory=True,
+            )
+            path = validate_portable_relative_posix_path(skill.path, field_name="skill path")
+            tree_path = root / path
+            destination = Path(source.repository_path) / tree_path
+            # An exact requirement and a collection may select the same skill
+            # for different targets. This directory was filled by this workspace.
+            if destination.is_dir():
+                return
+            repository_path = self._repository_path(index)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(prefix="ritebook-skill-", dir=destination.parent) as staged:
+                staging_dir = Path(staged)
+                export_tracked_tree(repository_path, index.source_revision, staging_dir, tree_path=tree_path.as_posix())
+                staging_dir.rename(destination)
+        except GitTrackedTreeError as err:
+            msg = f"could not materialize skill {index.name}/{skill.path}: {err}"
+            raise SkillSourceResolutionError(msg) from err
+        except (OSError, ValueError) as err:
+            msg = "unable to prepare the selected skill snapshot safely"
             raise SkillSourceResolutionError(msg) from err
 
     def _verify_cached_index(self, index: RegisteredSkillIndex) -> None:
+        repair = f"`ritebook indexes update {index.name} --force`"
         try:
             content = Path(index.cached_index_path).read_bytes()
         except OSError as err:
-            msg = "unable to read the cached index; run update-index to regenerate it"
+            msg = f"unable to read the cached index; run {repair} to regenerate it"
             raise SkillSourceResolutionError(msg) from err
         if _digest(content) != index.index_digest:
-            msg = "cached index digest mismatch; run update-index to regenerate it"
+            msg = f"cached index digest mismatch; run {repair} to regenerate it"
             raise SkillSourceResolutionError(msg)
 
     def _repository_path(self, index: RegisteredSkillIndex) -> Path:
+        update = f"`ritebook indexes update {index.name}`"
         if index.source_type == GIT_URL_SOURCE_TYPE:
             if index.source_cache_path is None:
-                msg = f"registered Git URL index has no source cache path: {index.name}"
+                msg = f"registered Git URL index has no source cache path; run {update}"
                 raise SkillSourceResolutionError(msg)
             return _existing_repository(
                 index.source_cache_path,
-                message="source repository cache is unavailable; run update-index",
+                message=f"source repository cache is unavailable; run {update}",
             )
         if index.source_type == LOCAL_GIT_REPO_SOURCE_TYPE:
             return _existing_repository(
                 index.source,
                 message=(
                     "local source repository is unavailable; restore it or run "
-                    "update-index to select a new validated source"
+                    f"{update} to select a new validated source"
                 ),
             )
         msg = f"unsupported source type for installation: {index.source_type}"
@@ -108,12 +140,12 @@ class SourceRepositoryAdapter:
                 "-C",
                 str(repository_path),
                 "cat-file",
-                "-e",
-                f"{index.source_revision}^{{commit}}",
+                "-t",
+                index.source_revision,
             ],
         )
-        if result.returncode != 0:
-            msg = "bound source commit is unavailable; restore it or run update-index"
+        if result.returncode != 0 or result.stdout != b"commit\n":
+            msg = f"bound source commit is unavailable; restore it or run `ritebook indexes update {index.name}`"
             raise SkillSourceResolutionError(msg)
 
     def _verify_committed_index(
@@ -131,10 +163,10 @@ class SourceRepositoryAdapter:
             ],
         )
         if result.returncode != 0:
-            msg = "bound commit index is unavailable; restore it or run update-index"
+            msg = f"bound commit index is unavailable; restore it or run `ritebook indexes update {index.name}`"
             raise SkillSourceResolutionError(msg)
         if _digest(result.stdout) != index.index_digest:
-            msg = "bound commit index mismatch; run update-index to revalidate the source"
+            msg = f"bound commit index mismatch; run `ritebook indexes update {index.name}` to revalidate the source"
             raise SkillSourceResolutionError(msg)
 
 
@@ -149,22 +181,15 @@ def _digest(content: bytes) -> str:
     return f"sha256:{hashlib.sha256(content).hexdigest()}"
 
 
-def _export_git_snapshot(repository: Path, revision: str, destination: Path) -> None:
-    result = _run_git(["git", "-C", str(repository), "archive", revision])
-    if result.returncode != 0:
-        msg = "unable to archive the bound source commit"
-        raise SkillSourceResolutionError(msg)
-    try:
-        with tarfile.open(fileobj=io.BytesIO(result.stdout), mode="r:") as archive:
-            archive.extractall(destination, filter="data")
-    except (OSError, tarfile.TarError) as err:
-        msg = "unable to extract the bound source commit"
-        raise SkillSourceResolutionError(msg) from err
-
-
 def _run_git(command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(  # noqa: S603
-        command,
-        check=False,
-        capture_output=True,
-    )
+    try:
+        return subprocess.run(  # noqa: S603
+            command,
+            env=offline_git_environment(),
+            stdin=subprocess.DEVNULL,
+            check=False,
+            capture_output=True,
+        )
+    except (OSError, subprocess.SubprocessError) as err:
+        msg = "unable to read the bound source with Git; verify Git is available on PATH"
+        raise SkillSourceResolutionError(msg) from err

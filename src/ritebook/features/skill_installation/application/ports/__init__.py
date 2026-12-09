@@ -5,15 +5,13 @@ from ritebook.features.skill_installation.application.ports import (
     install_from_requirements,
     installation_transaction,
 )
-from ritebook.features.skill_installation.application.ports.index_refresher import (
-    IndexRefresherPort,
-)
 from ritebook.features.skill_installation.application.ports.install_skill import (
     InstallSkillPort,
 )
 from ritebook.features.skill_installation.application.ports.installation_state import (
     InstallationStatePort,
 )
+from ritebook.features.skill_installation.application.ports.landed_reconciliation import ReconcileLandedSkillsPort
 from ritebook.features.skill_installation.application.ports.requirements_reader import (
     RequirementsReaderPort,
 )
@@ -27,6 +25,7 @@ from ritebook.features.skill_installation.application.ports.skill_source import 
     SkillSourcePort,
 )
 
+from .sync_catalog import SyncCatalogPort, SyncCatalogSelection
 from .sync_writer import SyncWriterPort
 
 InstallFromRequirementsPort = install_from_requirements.InstallFromRequirementsPort
@@ -36,15 +35,17 @@ InstallationTransactionPort = installation_transaction.InstallationTransactionPo
 
 __all__ = [
     "CommittedSkillValidatorPort",
-    "IndexRefresherPort",
     "InstallFromRequirementsPort",
     "InstallSkillPort",
     "InstallationStatePort",
     "InstallationTransaction",
     "InstallationTransactionPort",
+    "ReconcileLandedSkillsPort",
     "RequirementsReaderPort",
     "SkillCatalogPort",
     "SkillInstallerPort",
     "SkillSourcePort",
+    "SyncCatalogPort",
+    "SyncCatalogSelection",
     "SyncWriterPort",
 ]

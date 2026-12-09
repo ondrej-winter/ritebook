@@ -39,5 +39,9 @@ class IndexCacheError(IndexRegistryError):
     """Raised when cached index contents cannot be written."""
 
 
+class DamagedIndexGenerationError(IndexCacheError):
+    """Raised when an existing digest-named generation contains different bytes."""
+
+
 class IndexSourceError(IndexRegistryError):
     """Raised when a Git source cannot be prepared or refreshed."""

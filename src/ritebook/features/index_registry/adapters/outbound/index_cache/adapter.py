@@ -11,7 +11,7 @@ from pathlib import Path
 from ritebook.features.index_registry.adapters.outbound.cache_paths import (
     registry_cache_root,
 )
-from ritebook.features.index_registry.application.errors import IndexCacheError
+from ritebook.features.index_registry.application.errors import DamagedIndexGenerationError, IndexCacheError
 
 SHA256_HEX_LENGTH = 64
 
@@ -64,7 +64,7 @@ class FilesystemIndexCache:
         if path.exists() and not force:
             if path.read_bytes() != content:
                 msg = f"cached index generation does not match digest for {name}"
-                raise IndexCacheError(msg)
+                raise DamagedIndexGenerationError(msg)
             return str(path)
         temp_path: Path | None = None
         try:
@@ -150,6 +150,8 @@ def _recover_alias_root(
         preserved.add(preserve_path)
     try:
         for child in alias_root.iterdir():
+            if child.is_symlink():
+                continue
             if child.is_dir():
                 index_path = child / "ritebook-index.json"
                 for temporary_path in child.glob(".ritebook-index.json.*.tmp"):

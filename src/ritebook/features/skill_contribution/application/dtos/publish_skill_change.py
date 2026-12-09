@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import PurePosixPath
 
 from ritebook.shared_kernel import (
     require_canonical_git_branch,
@@ -13,8 +12,8 @@ from ritebook.shared_kernel import (
     require_kebab_case_identifier,
 )
 from ritebook.shared_kernel.catalog_paths import validate_catalog_path
+from ritebook.shared_kernel.portable_paths import validate_portable_relative_posix_path
 
-SAFE_FILE_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 GIT_OBJECT_ID_PATTERN = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 INDEX_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 
@@ -24,7 +23,6 @@ class SkillChangeStatus(StrEnum):
 
     NO_CHANGES = "no_changes"
     CHANGED = "changed"
-    UPSTREAM_CHANGED = "upstream_changed"
 
 
 @dataclass(frozen=True)
@@ -67,15 +65,27 @@ class PublishSkillChangeCommand:
     skill_reference: str
     lockfile_path: str | None = None
     contribution_root: str | None = None
+    additional_skill_references: tuple[str, ...] = ()
+    requirements_file: str | None = None
 
     def __post_init__(self) -> None:
         """Validate command shape after initialization."""
-        ContributionSkillReference.parse(self.skill_reference)
+        for value in self.skill_references:
+            ContributionSkillReference.parse(value)
+        if len(set(self.skill_references)) != len(self.skill_references):
+            msg = "Contribution selections must not contain duplicate references."
+            raise ValueError(msg)
         _require_optional_non_empty(self.lockfile_path, field_name="Lockfile path")
         _require_optional_non_empty(
             self.contribution_root,
             field_name="Contribution root",
         )
+        _require_optional_non_empty(self.requirements_file, field_name="Requirements file")
+
+    @property
+    def skill_references(self) -> tuple[str, ...]:
+        """Return all explicitly selected references in invocation order."""
+        return (self.skill_reference, *self.additional_skill_references)
 
 
 @dataclass(frozen=True)
@@ -95,9 +105,10 @@ class ContributionLockfileEntry:
     skill_file: str
     index_schema_version: int
     installed_tree_digest: str
+    target_id: str = ""
 
     def __post_init__(self) -> None:
-        """Validate contribution provenance required by the MVP."""
+        """Validate provenance required to verify the selected contribution."""
         ContributionSkillReference.parse(self.requirement)
         require_index_name(self.index_name, field_name="Local alias")
         require_kebab_case_identifier(self.skill_name, field_name="Skill name")
@@ -116,8 +127,8 @@ class ContributionLockfileEntry:
             raise ValueError(msg)
         _require_safe_repository_path(self.skill_path, field_name="Skill path")
         _require_safe_repository_path(self.skill_file, field_name="Skill file")
-        if self.index_schema_version < 1:
-            msg = "Index schema version must be positive."
+        if self.index_schema_version != 1:
+            msg = "Contribution requires publisher index schema version 1."
             raise ValueError(msg)
 
 
@@ -146,30 +157,6 @@ class ContributionWorkspace:
 
 
 @dataclass(frozen=True)
-class SkillChangeComparison:
-    """Safe summary of installed, upstream, and locked skill content comparison."""
-
-    status: SkillChangeStatus
-    installed_path: str
-    source_skill_path: str
-    changed_file_count: int = 0
-
-    def __post_init__(self) -> None:
-        """Validate comparison summary metadata."""
-        _require_non_empty(self.installed_path, field_name="Installed path")
-        _require_safe_repository_path(
-            self.source_skill_path,
-            field_name="Source skill path",
-        )
-        if self.changed_file_count < 0:
-            msg = "Changed file count must not be negative."
-            raise ValueError(msg)
-        if self.status is SkillChangeStatus.NO_CHANGES and self.changed_file_count != 0:
-            msg = "No-change comparisons must not report changed files."
-            raise ValueError(msg)
-
-
-@dataclass(frozen=True)
 class PreparedContribution:
     """Metadata for a prepared local contribution branch and commit."""
 
@@ -178,6 +165,8 @@ class PreparedContribution:
     branch_name: str
     commit_hash: str
     push_command: str | None = None
+    additional_skill_references: tuple[str, ...] = ()
+    review_target: str | None = None
 
     def __post_init__(self) -> None:
         """Validate prepared contribution metadata for CLI rendering."""
@@ -187,6 +176,11 @@ class PreparedContribution:
         _require_non_empty(self.commit_hash, field_name="Commit hash")
         _require_optional_non_empty(self.push_command, field_name="Push command")
 
+    @property
+    def skill_references(self) -> tuple[str, ...]:
+        """Return only the selections included in this commit."""
+        return (self.skill_reference, *self.additional_skill_references)
+
 
 @dataclass(frozen=True)
 class PublishSkillChangeResult:
@@ -195,6 +189,11 @@ class PublishSkillChangeResult:
     skill_reference: str
     status: SkillChangeStatus
     prepared_contribution: PreparedContribution | None = None
+    unchanged: tuple[str, ...] = ()
+    already_upstream: tuple[str, ...] = ()
+    review_target: str | None = None
+    updated_lockfile: str | None = None
+    lockfile_error: str | None = None
 
     def __post_init__(self) -> None:
         """Validate contribution result consistency."""
@@ -213,25 +212,7 @@ def _require_optional_non_empty(value: str | None, *, field_name: str) -> None:
 
 
 def _require_safe_repository_path(value: str, *, field_name: str) -> None:
-    _require_non_empty(value, field_name=field_name)
-    literal_parts = value.split("/")
-    if (
-        value.startswith("/")
-        or value.endswith("/")
-        or "//" in value
-        or "\\" in value
-        or any(part in {".", ".."} for part in literal_parts)
-    ):
-        msg = f"{field_name} must be a safe relative POSIX path."
-        raise ValueError(msg)
-    path = PurePosixPath(value)
-    if path.is_absolute() or not path.parts:
-        msg = f"{field_name} must be a safe relative POSIX path."
-        raise ValueError(msg)
-    for part in path.parts:
-        if not SAFE_FILE_SEGMENT_PATTERN.fullmatch(part):
-            msg = f"{field_name} must be a safe relative POSIX path."
-            raise ValueError(msg)
+    validate_portable_relative_posix_path(value, field_name=field_name)
 
 
 def _require_non_empty(value: str | None, *, field_name: str) -> None:

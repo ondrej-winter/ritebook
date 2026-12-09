@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 from ritebook.shared_kernel.strict_json import (
@@ -50,6 +52,18 @@ def test_parse_strict_json_bytes_ignores_brackets_inside_strings_for_depth() -> 
     assert parse_strict_json_bytes(b'{"value":"[[[[{{{{"}') == {
         "value": "[[[[{{{{",
     }
+
+
+def test_parse_strict_json_bytes_translates_integer_decoder_limit() -> None:
+    previous_limit = sys.get_int_max_str_digits()
+    limit = sys.int_info.str_digits_check_threshold
+    sys.set_int_max_str_digits(limit)
+    try:
+        with pytest.raises(StrictJsonError) as failure:
+            parse_strict_json_bytes(b'{"number":' + b"8" * (limit + 1) + b"}")
+        assert failure.value.reason is StrictJsonValidationReason.INVALID_JSON
+    finally:
+        sys.set_int_max_str_digits(previous_limit)
 
 
 @pytest.mark.parametrize(

@@ -22,10 +22,8 @@ def run_lint_skills(
     stderr: TextIO,
 ) -> int:
     """Run the lint-skills command against the injected application port."""
-    command = LintSkillsCommand(
-        skills_root=args.skills_root,
-    )
     try:
+        command = LintSkillsCommand(skills_root=args.skills_root)
         result = linter.execute(command)
     except (LinterError, ValueError) as err:
         detail = escape_terminal_control_characters(str(err))

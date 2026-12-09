@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from ritebook.features.skill_installation.application.dtos import (
     SkillRequirement,
     SkillRequirements,
     StagedSkillTree,
+    SyncCatalog,
     SyncPaths,
     TargetInspection,
 )
@@ -962,6 +964,14 @@ class _Catalog:
 
 
 class _SourceResolver:
+    def materialize_skill(
+        self,
+        _index: RegisteredSkillIndex,
+        _source: ResolvedSkillSource,
+        _skill: InstallableSkill,
+    ) -> None:
+        return None
+
     @contextmanager
     def open_source(
         self,
@@ -1093,10 +1103,13 @@ class _StateAdapter:
         requirements_file: str,
         lockfile_path: str | None,
     ) -> SyncPaths:
-        del requirements_file
         assert self.sync_root is not None
+        requirements = Path(requirements_file).resolve(strict=False)
         return SyncPaths(
             lockfile_path=lockfile_path or str(self.sync_root.parent / "ritebook.lock"),
+            requirements_file=str(requirements),
+            target_root=str(requirements.parent),
+            requirements_reference=requirements.name,
         )
 
     def read_ownership(self, ownership_path: str) -> InstallationStateSnapshot:
@@ -1191,6 +1204,38 @@ class _Transactions:
         yield self.transaction
 
 
+@dataclass(frozen=True)
+class _SyncSelection:
+    catalogs: tuple[SyncCatalog, ...]
+
+    def activate(self) -> None:
+        pass
+
+
+class _SyncCatalog:
+    def __init__(self, refresher: _Refresher, catalog: _Catalog) -> None:
+        self._refresher = refresher
+        self._catalog = catalog
+
+    @contextmanager
+    def prepare(
+        self,
+        command: InstallFromRequirementsCommand,
+        requirements: SkillRequirements,
+        aliases: tuple[str, ...],
+    ) -> Iterator[_SyncSelection]:
+        del requirements
+        for alias in aliases:
+            self._refresher.refresh(alias, command.registry_path)
+        catalogs = []
+        for alias in aliases:
+            entry = self._catalog.get_index(alias, command.registry_path)
+            if entry is not None:
+                skills = self._catalog.read_skills(entry.cached_index_path, entry.index_digest)
+                catalogs.append(SyncCatalog(entry, skills))
+        yield _SyncSelection(tuple(catalogs))
+
+
 def _sync_use_case(
     tmp_path: Path,
     *,
@@ -1204,8 +1249,7 @@ def _sync_use_case(
 ) -> InstallFromRequirements:
     return InstallFromRequirements(
         requirements_reader=reader,
-        index_refresher=refresher or _Refresher(),
-        catalog=catalog or _Catalog(),
+        catalog=_SyncCatalog(refresher or _Refresher(), catalog or _Catalog()),
         source_resolver=_SourceResolver(),
         committed_skill_validator=(committed_skill_validator or _CommittedSkillValidator()),
         installer=installer or _Installer(inspections={}),

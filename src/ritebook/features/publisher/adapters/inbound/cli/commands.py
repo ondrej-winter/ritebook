@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
@@ -9,7 +11,7 @@ from ritebook.features.publisher.application.dtos import (
     PublishIndexCommand,
     PublishIndexValidationError,
 )
-from ritebook.features.publisher.application.errors import PublisherError
+from ritebook.features.publisher.application.errors import PublisherError, PublishIndexWriteError
 from ritebook.shared_kernel import escape_terminal_control_characters
 
 if TYPE_CHECKING:
@@ -36,6 +38,13 @@ def run_publish_index(
     except (PublisherError, ValueError) as err:
         detail = escape_terminal_control_characters(str(err))
         print(f"ritebook: error: {detail}", file=stderr)
+        if isinstance(err, PublishIndexWriteError) and err.temporary_filename is not None:
+            filename = escape_terminal_control_characters(err.temporary_filename)
+            print(
+                f"ritebook: warning: Could not remove temporary file '{filename}'. "
+                "Remove it manually from the working-tree root when permissions allow.",
+                file=stderr,
+            )
         return 1
 
     print(
@@ -46,8 +55,13 @@ def run_publish_index(
 
 
 def _publish_command(args: argparse.Namespace) -> PublishIndexCommand:
+    if len(args.skills_root) != 1:
+        msg = "Provide --skills-root exactly once."
+        raise ValueError(msg)
+
     output_root = Path.cwd().resolve()
-    skills_root = Path(args.skills_root).resolve()
+    _require_worktree_root(output_root)
+    skills_root = Path(args.skills_root[0]).resolve()
     try:
         published_root = skills_root.relative_to(output_root)
     except ValueError as err:
@@ -58,3 +72,26 @@ def _publish_command(args: argparse.Namespace) -> PublishIndexCommand:
         skills_root=str(skills_root),
         published_skills_root=published_root.as_posix(),
     )
+
+
+def _require_worktree_root(directory: Path) -> None:
+    """Verify local Git discovery without environment redirects or remote access."""
+    environment = os.environ.copy()
+    for key in ("GIT_COMMON_DIR", "GIT_DIR", "GIT_IMPLICIT_WORK_TREE", "GIT_WORK_TREE"):
+        environment.pop(key, None)
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--is-inside-work-tree", "--show-prefix"],  # noqa: S607
+            cwd=directory,
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as err:
+        msg = "Could not run Git. Ensure Git is installed and available on PATH."
+        raise ValueError(msg) from err
+    # Git emits an empty prefix only when invoked at the working-tree root.
+    if result.returncode != 0 or result.stdout.splitlines() != [b"true", b""]:
+        msg = "Run indexes publish from the root of a Git working tree."
+        raise ValueError(msg)

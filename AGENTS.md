@@ -78,6 +78,7 @@ point inward.
   environment, persistence, or adapter imports.
 - Application code orchestrates use cases and owns inbound/outbound ports and
   command, query, and result DTOs. It must not import adapters or infrastructure.
+  Application contracts must not import use cases.
 - Ports must use domain or application types, never transport schemas, framework
   request or response objects, ORM models, or SDK types.
 - Adapters validate and normalize external input, map it to application or domain
@@ -85,12 +86,15 @@ point inward.
 - Driving adapters call inbound application ports; they must not orchestrate
   domain services directly.
 - Cross-slice collaboration must use a published inbound port, application API,
-  or event. Do not import another slice's private service, repository, DTO, or
-  adapter implementation.
+  or event. Published application ports, DTOs, and errors can be shared;
+  implementation submodules and adapters remain private. The shared CLI
+  dispatcher may import each slice's inbound CLI facade.
 - The shared kernel must remain pure and must not import feature slices,
   application layers, adapters, or frameworks.
 - Wire dependencies and construct services in `src/ritebook/cli.py` or another
-  explicit composition root. Keep dependency-injection containers out of the core.
+  explicit composition root. Features, adapters, and the shared kernel must not
+  import the composition root. Keep dependency-injection containers out of the
+  core.
 - Keep environment reads, configuration-file parsing, secret loading, retries,
   persistence commits, and message publication at adapter or bootstrap boundaries.
   Pass validated settings into the core explicitly.
@@ -98,8 +102,10 @@ point inward.
   feature ownership.
 - Keep sibling adapter structures consistent. Prefer semantic module names and
   lightweight `__init__.py` files without I/O or heavy imports.
-- Use `make architecture` to enforce configured import boundaries. Document
-  intentional architectural exceptions in the owning specification.
+- Use `make architecture` to enforce the [import contracts](pyproject.toml),
+  including type-checking imports and configured I/O-library restrictions in
+  core code. These module-level checks do not prove API-call purity or detect
+  dynamic imports. Document intentional exceptions in the owning specification.
 
 ## Python implementation standards
 
@@ -215,7 +221,14 @@ make quality
 
 `make quality` checks formatting, Ruff linting, ty types, Import Linter contracts,
 and the default non-E2E pytest suite. Use leaf targets to iterate or reproduce CI
-failures.
+failures. The standard CI quality job must invoke separate Makefile leaf targets
+so local commands match CI and failures remain attributable to individual steps.
+It must build the configured distributions with `make build`.
+
+Keep the [architecture integration checks](tests/integration/test_architecture.py)
+in the default suite. They verify that the import graph covers every Ritebook
+source module and that a forbidden feature-core adapter import breaks the expected
+contract in an isolated copy.
 
 Plain pytest deselects Docker E2E tests. Only the clean Docker runner may opt in
 with `--run-e2e -m e2e`.
@@ -236,7 +249,9 @@ make verify
   clean installed-wheel Docker E2E image. It fails if Docker is unavailable.
 - `make pre-commit` provides repository-wide feedback; it does not replace the
   applicable quality gate.
-- Run `make build` when packaging or release artifacts are affected.
+- Run `make build` when packaging or release artifacts are affected. The source
+  distribution must exclude the externally sourced `.agents/` tree. Verify the
+  exclusion by listing the built sdist's archive entries.
 - `make deps-audit` uses uv's preview audit command and requires network access. It
   audits locked runtime and development dependencies without updating the lockfile.
 - Dependency changes must update `pyproject.toml` and `uv.lock` together.

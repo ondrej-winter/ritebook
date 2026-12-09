@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from ritebook.shared_kernel import (
     normalize_portable_description,
@@ -13,6 +14,9 @@ from ritebook.shared_kernel import (
     require_kebab_case_identifier,
 )
 from ritebook.shared_kernel.catalog_paths import validate_catalog_path
+
+if TYPE_CHECKING:
+    from ritebook.features.index_registry.application.dtos import DeclaredIndex
 
 SCHEMA_VERSION = 1
 TARGET_NICKNAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -98,6 +102,7 @@ class InstallFromRequirementsCommand:
     force: bool = False
     registry_path: str | None = None
     lockfile_path: str | None = None
+    skip_refresh: bool = False
 
     def __post_init__(self) -> None:
         """Validate requirements-install command shape."""
@@ -135,6 +140,7 @@ class SkillRequirements:
 
     targets: dict[str, str]
     skills: tuple[SkillRequirement, ...]
+    indexes: tuple[DeclaredIndex, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate parsed requirements content."""
@@ -326,10 +332,16 @@ class SyncPaths:
     """Selected sync lockfile, with no companion ownership or recovery paths."""
 
     lockfile_path: str
+    requirements_file: str
+    target_root: str
+    requirements_reference: str
 
     def __post_init__(self) -> None:
         """Require a nonempty selected lockfile path."""
         _require_non_empty(self.lockfile_path, field_name="Lockfile path")
+        _require_non_empty(self.requirements_file, field_name="Requirements file")
+        _require_non_empty(self.target_root, field_name="Target root")
+        _require_non_empty(self.requirements_reference, field_name="Requirements reference")
 
 
 @dataclass(frozen=True)

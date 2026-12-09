@@ -91,6 +91,7 @@ class InstallSkill(InstallSkillPort):
                         index.index_digest,
                     ),
                 )
+                self._source_resolver.materialize_skill(index, source, skill)
                 _validate_committed_metadata(
                     skill,
                     self._committed_skill_validator.validate(source, skill),

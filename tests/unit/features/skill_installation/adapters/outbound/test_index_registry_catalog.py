@@ -1,9 +1,12 @@
+import pytest
+
 from ritebook.features.index_registry.application.dtos import (
     AliasOrigin,
     CachedSkillSummary,
     IndexSourceType,
     RegisteredIndex,
 )
+from ritebook.features.index_registry.application.errors import IndexRegistryPersistenceError
 from ritebook.features.skill_installation.adapters.outbound import (
     IndexRegistrySkillCatalogAdapter,
 )
@@ -11,6 +14,7 @@ from ritebook.features.skill_installation.application.dtos import (
     InstallableSkill,
     RegisteredSkillIndex,
 )
+from ritebook.features.skill_installation.application.errors import SkillSourceResolutionError
 
 
 class FakeIndexRegistry:
@@ -83,6 +87,19 @@ def test_index_registry_catalog_returns_none_for_missing_index() -> None:
 
     assert result is None
     assert registry.get_calls == [("missing-skills", None)]
+
+
+def test_index_registry_catalog_translates_registry_read_error() -> None:
+    class MalformedRegistry(FakeIndexRegistry):
+        def get(self, name: str, registry_path: str | None) -> RegisteredIndex | None:
+            del name, registry_path
+            msg = "Index registry contains invalid JSON."
+            raise IndexRegistryPersistenceError(msg)
+
+    adapter = IndexRegistrySkillCatalogAdapter(registry=MalformedRegistry(None), index_reader=FakeCachedIndexReader())
+
+    with pytest.raises(SkillSourceResolutionError, match="Index registry contains invalid JSON"):
+        adapter.get_index("platform-skills", "/tmp/indexes.json")
 
 
 def test_index_registry_catalog_maps_cached_skills_to_installation_dtos() -> None:

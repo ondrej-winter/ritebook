@@ -7,17 +7,25 @@ from ritebook.features.skill_contribution.application.dtos.publish_skill_change 
     PreparedContribution,
     PublishSkillChangeCommand,
     PublishSkillChangeResult,
-    SkillChangeComparison,
     SkillChangeStatus,
+)
+from ritebook.features.skill_contribution.application.dtos.review import (
+    ContributionSelection,
+    LandedSkill,
+    ReviewedSelection,
+    ReviewSkill,
 )
 
 __all__ = [
     "ContributionLockfileEntry",
+    "ContributionSelection",
     "ContributionSkillReference",
     "ContributionWorkspace",
+    "LandedSkill",
     "PreparedContribution",
     "PublishSkillChangeCommand",
     "PublishSkillChangeResult",
-    "SkillChangeComparison",
+    "ReviewSkill",
+    "ReviewedSelection",
     "SkillChangeStatus",
 ]

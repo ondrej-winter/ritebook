@@ -34,12 +34,12 @@ def named_file_candidates(
     pending = [root]
     while pending:
         directory = pending.pop()
-        named_file, symlink = _named_file_candidate(directory, file_name=file_name)
+        children = _directory_children(directory)
+        named_file, symlink = _named_file_candidate(children, file_name=file_name)
         if named_file is not None:
             discovered.append(named_file)
         if symlink is not None:
             symlinks.append(symlink)
-        children = _directory_children(directory)
         child_directories, child_symlinks = _visible_child_candidates(
             children,
             file_name=file_name,
@@ -50,11 +50,13 @@ def named_file_candidates(
 
 
 def _named_file_candidate(
-    directory: Path,
+    children: tuple[Path, ...],
     *,
     file_name: str,
 ) -> tuple[Path | None, Path | None]:
-    named_file = directory / file_name
+    named_file = next((child for child in children if child.name == file_name), None)
+    if named_file is None:
+        return None, None
     try:
         if named_file.is_symlink():
             return None, named_file
@@ -86,9 +88,14 @@ def _visible_child_candidates(
             continue
         try:
             if child.is_symlink():
-                linked_named_file = child / file_name
-                if linked_named_file.is_file() or linked_named_file.is_symlink():
-                    symlinks.append(linked_named_file)
+                if child.is_dir():
+                    linked_file, linked_symlink = _named_file_candidate(
+                        _directory_children(child),
+                        file_name=file_name,
+                    )
+                    linked_candidate = linked_file or linked_symlink
+                    if linked_candidate is not None:
+                        symlinks.append(linked_candidate)
             elif child.is_dir():
                 directories.append(child)
         except OSError as err:

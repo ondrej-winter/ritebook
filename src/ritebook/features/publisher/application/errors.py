@@ -11,3 +11,8 @@ class PublishIndexDiscoveryError(PublisherError):
 
 class PublishIndexWriteError(PublisherError):
     """Raised when a publisher index cannot be written."""
+
+    def __init__(self, message: str, *, temporary_filename: str | None = None) -> None:
+        """Retain the filename when an owned temporary file could not be removed."""
+        super().__init__(message)
+        self.temporary_filename = temporary_filename

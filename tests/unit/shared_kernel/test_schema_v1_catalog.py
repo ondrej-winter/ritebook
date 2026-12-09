@@ -22,6 +22,25 @@ def test_parse_schema_v1_catalog_bytes_returns_validated_catalog() -> None:
     assert catalog.skills[0].description == "Helps review code."
 
 
+def test_parse_schema_v1_catalog_bytes_rejects_unsorted_paths() -> None:
+    payload = _catalog_payload()
+    payload["skills"] = [_skill("zulu"), _skill("quality/code-review")]
+
+    with pytest.raises(SchemaV1CatalogError, match="sorted by path"):
+        parse_schema_v1_catalog_bytes(json.dumps(payload).encode())
+
+
+@pytest.mark.parametrize("untrusted_value", [{"fixture": "private-value"}, "private-value", ["private-value"]])
+def test_parse_schema_v1_catalog_bytes_does_not_echo_invalid_version_data(untrusted_value: object) -> None:
+    payload = _catalog_payload()
+    payload["schema_version"] = untrusted_value
+
+    with pytest.raises(SchemaV1CatalogError, match="schema_version") as failure:
+        parse_schema_v1_catalog_bytes(json.dumps(payload).encode())
+
+    assert "private-value" not in str(failure.value)
+
+
 @pytest.mark.parametrize(
     ("path", "value"),
     [
@@ -59,10 +78,18 @@ def test_parse_schema_v1_catalog_bytes_rejects_missing_root_members(
         parse_schema_v1_catalog_bytes(json.dumps(payload).encode())
 
 
+def test_parse_schema_v1_catalog_bytes_accepts_exact_skill_count_limit() -> None:
+    payload = _catalog_payload()
+    payload["skills"] = _numbered_skills(MAX_SCHEMA_V1_SKILL_ENTRIES)
+
+    catalog = parse_schema_v1_catalog_bytes(json.dumps(payload).encode())
+
+    assert len(catalog.skills) == MAX_SCHEMA_V1_SKILL_ENTRIES
+
+
 def test_parse_schema_v1_catalog_bytes_rejects_skill_count_above_limit() -> None:
     payload = _catalog_payload()
-    skill = payload["skills"][0]  # type: ignore[index]
-    payload["skills"] = [skill] * (MAX_SCHEMA_V1_SKILL_ENTRIES + 1)
+    payload["skills"] = _numbered_skills(MAX_SCHEMA_V1_SKILL_ENTRIES + 1)
 
     with pytest.raises(SchemaV1CatalogError, match="at most 10,000"):
         parse_schema_v1_catalog_bytes(json.dumps(payload).encode())
@@ -139,3 +166,7 @@ def _skill(path: str) -> dict[str, str]:
         "skill_file": f"{path}/SKILL.md",
         "description": "Helps review code.",
     }
+
+
+def _numbered_skills(count: int) -> list[dict[str, str]]:
+    return [_skill(f"skill-{number:05d}") for number in range(count)]

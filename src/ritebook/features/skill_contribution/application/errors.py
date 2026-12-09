@@ -5,10 +5,6 @@ class SkillContributionError(Exception):
     """Base class for user-facing skill contribution errors."""
 
 
-class InvalidContributionSkillReferenceError(SkillContributionError):
-    """Raised when a contribution skill reference cannot be parsed."""
-
-
 class ContributionLockfileReadError(SkillContributionError):
     """Raised when a contribution lockfile cannot be read or parsed."""
 
@@ -17,29 +13,8 @@ class ContributionLockfileEntryNotFoundError(SkillContributionError):
     """Raised when no publishable lockfile entry matches a reference."""
 
 
-class IncompleteContributionProvenanceError(SkillContributionError):
-    """Raised when a lockfile entry lacks required contribution provenance."""
-
-    def __init__(self, skill_reference: str, field_name: str) -> None:
-        """Build a missing-provenance error for CLI rendering."""
-        super().__init__(
-            f"lockfile entry for {skill_reference} is missing {field_name}",
-        )
-
-
 class MissingInstalledSkillTargetError(SkillContributionError):
     """Raised when the installed skill target is missing or unusable."""
-
-
-class UpstreamSkillChangedError(SkillContributionError):
-    """Raised when upstream changed since the locked installation revision."""
-
-    def __init__(self) -> None:
-        """Build an upstream-change error with remediation guidance."""
-        super().__init__(
-            "upstream changed since locked revision; update or reinstall the skill "
-            "or reconcile the source changes manually before retrying",
-        )
 
 
 class SkillContributionValidationError(SkillContributionError):
@@ -56,3 +31,7 @@ class ContributionGitError(SkillContributionError):
 
 class UnsafeContributionPathError(SkillContributionError):
     """Raised when a contribution path escapes an approved boundary."""
+
+
+class LandedContributionUpdateError(SkillContributionError):
+    """An installation-owned lockfile update failed."""

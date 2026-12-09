@@ -180,7 +180,7 @@ def test_git_source_and_source_repository_adapters_resolve_real_git_revisions(
     )
     with SourceRepositoryAdapter().open_source(registered_local) as resolved_local:
         assert resolved_local.source_revision == revision
-        assert Path(resolved_local.repository_path, "ritebook-index.json").is_file()
+        assert not list(Path(resolved_local.repository_path).iterdir())
     prepared_clone = GitSourceAdapter().prepare_source(
         repository.path.as_uri(),
         str(tmp_path / "cache"),

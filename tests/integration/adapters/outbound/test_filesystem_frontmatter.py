@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from ritebook.adapters.outbound.filesystem import (
     FrontmatterParseError,
     parse_yaml_frontmatter,
@@ -157,3 +159,17 @@ def test_parse_yaml_frontmatter_rejects_malformed_yaml_without_source_details(
     assert isinstance(frontmatter, FrontmatterParseError)
     assert frontmatter.message == "frontmatter must be valid YAML."
     assert "secret-field" not in frontmatter.message
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["!!timestamp 2026-13-01", "!!timestamp nonsense", "!!bool unexpected", '!!int ""', "!!float not-a-number"],
+)
+def test_parse_yaml_frontmatter_translates_invalid_explicit_types(
+    tmp_path: Path,
+    value: str,
+) -> None:
+    skill_file = tmp_path / "SKILL.md"
+    skill_file.write_text(f"---\nname: code-review\ndescription: {value}\n---\n", encoding="utf-8")
+
+    assert parse_yaml_frontmatter(skill_file) == FrontmatterParseError("frontmatter must be valid YAML.")

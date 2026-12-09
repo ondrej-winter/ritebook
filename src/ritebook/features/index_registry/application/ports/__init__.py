@@ -22,6 +22,13 @@ from ritebook.features.index_registry.application.ports.list_indexes import (
 from ritebook.features.index_registry.application.ports.list_skills import (
     ListSkillsPort,
 )
+from ritebook.features.index_registry.application.ports.sync_catalog import (
+    SyncCatalogPort,
+    SyncCatalogSession,
+    SyncCatalogStoragePort,
+    SyncGitSourcePort,
+    SyncIndexRegistryPort,
+)
 from ritebook.features.index_registry.application.ports.update_index import (
     UpdateIndexPort,
 )
@@ -37,5 +44,10 @@ __all__ = [
     "IndexSourceReaderPort",
     "ListIndexesPort",
     "ListSkillsPort",
+    "SyncCatalogPort",
+    "SyncCatalogSession",
+    "SyncCatalogStoragePort",
+    "SyncGitSourcePort",
+    "SyncIndexRegistryPort",
     "UpdateIndexPort",
 ]

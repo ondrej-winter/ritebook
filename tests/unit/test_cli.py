@@ -4,12 +4,8 @@ from datetime import UTC
 from typing import TYPE_CHECKING
 
 import ritebook.cli as cli_module
-from ritebook.features.skill_contribution.adapters.outbound import (
-    contribution_checkout,
-)
-from ritebook.features.skill_contribution.adapters.outbound.git_workspace import (
-    GitSkillChangeDetectorAdapter,
-    GitWorkspaceAdapter,
+from ritebook.features.skill_contribution.adapters.outbound.git_review import (
+    GitReviewAdapter,
 )
 from ritebook.features.skill_contribution.adapters.outbound.index_regeneration import (
     PublisherIndexRegeneratorAdapter,
@@ -17,14 +13,11 @@ from ritebook.features.skill_contribution.adapters.outbound.index_regeneration i
 from ritebook.features.skill_contribution.adapters.outbound.json_lockfile import (
     JsonContributionLockfileReader,
 )
-from ritebook.features.skill_contribution.adapters.outbound.skill_directory import (
-    FilesystemSkillDirectoryAdapter,
+from ritebook.features.skill_contribution.adapters.outbound.landed_reconciliation import (
+    InstallationLandedReconciliation,
 )
-from ritebook.features.skill_contribution.adapters.outbound.validation import (
-    LinterSkillValidatorAdapter,
-)
-from ritebook.features.skill_contribution.application.use_cases import (
-    PublishSkillChange,
+from ritebook.features.skill_contribution.application.use_cases.prepare_contribution import (
+    PrepareContribution,
 )
 from ritebook.features.skill_installation.adapters.outbound import (
     FilesystemInstallationTransactionAdapter,
@@ -78,27 +71,12 @@ def test_main_wires_skill_contribution_with_existing_application_ports(
     }
 
     contribution = captured_ports["publish_skill_change"]
-    assert isinstance(contribution, PublishSkillChange)
-    dependencies = contribution._dependencies  # noqa: SLF001
-    assert isinstance(dependencies.lockfile, JsonContributionLockfileReader)
-    assert isinstance(dependencies.source_workspace, GitWorkspaceAdapter)
-    assert isinstance(dependencies.change_detector, GitSkillChangeDetectorAdapter)
-    assert isinstance(dependencies.skill_directory, FilesystemSkillDirectoryAdapter)
-    assert (
-        dependencies.change_detector._local_change_detector  # noqa: SLF001
-        is dependencies.skill_directory
-    )
-
-    assert isinstance(
-        dependencies.checkout,
-        contribution_checkout.ContributionCheckoutAdapter,
-    )
-    assert dependencies.checkout._clock().tzinfo is UTC  # noqa: SLF001
-
-    assert isinstance(dependencies.validator, LinterSkillValidatorAdapter)
-    assert dependencies.validator._linter is captured_ports["linter"]  # noqa: SLF001
-    assert isinstance(dependencies.index_regenerator, PublisherIndexRegeneratorAdapter)
-    assert (
-        dependencies.index_regenerator._publisher  # noqa: SLF001
-        is captured_ports["publisher"]
-    )
+    assert isinstance(contribution, PrepareContribution)
+    assert isinstance(contribution._selection, JsonContributionLockfileReader)  # noqa: SLF001
+    review = contribution._review  # noqa: SLF001
+    assert isinstance(review, GitReviewAdapter)
+    assert review._clock().tzinfo is UTC  # noqa: SLF001
+    regenerator = contribution._index_regenerator  # noqa: SLF001
+    assert isinstance(regenerator, PublisherIndexRegeneratorAdapter)
+    assert regenerator._publisher is captured_ports["publisher"]  # noqa: SLF001
+    assert isinstance(contribution._landed, InstallationLandedReconciliation)  # noqa: SLF001

@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import json
+import hashlib
 import re
-from dataclasses import dataclass
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, cast
 
 from ritebook.features.skill_contribution.application.dtos import (
     ContributionLockfileEntry,
+    ContributionSelection,
     ContributionSkillReference,
 )
 from ritebook.features.skill_contribution.application.errors import (
@@ -17,9 +18,17 @@ from ritebook.features.skill_contribution.application.errors import (
     ContributionLockfileReadError,
 )
 from ritebook.features.skill_contribution.application.ports import (
-    ContributionLockfilePort,
+    ContributionSelectionPort,
+)
+from ritebook.features.skill_installation.application.dtos import (
+    require_portable_manifest_reference,
+    require_portable_sync_target,
+    sync_target_id,
 )
 from ritebook.shared_kernel import require_safe_persisted_source
+from ritebook.shared_kernel.git_sources import require_portable_git_url
+from ritebook.shared_kernel.portable_paths import validate_portable_relative_posix_path
+from ritebook.shared_kernel.strict_json import decode_strict_json
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -64,26 +73,55 @@ class _ParsedEntry:
     status: str
 
 
-class JsonContributionLockfileReader(ContributionLockfilePort):
+class JsonContributionLockfileReader(ContributionSelectionPort):
     """Read and resolve publishable entries from a schema-v3 `ritebook.lock`."""
 
-    def resolve_entry(
+    def select(
         self,
-        reference: ContributionSkillReference,
+        references: tuple[ContributionSkillReference, ...],
         lockfile_path: str | None,
-    ) -> ContributionLockfileEntry:
-        """Resolve one exact publishable lockfile entry for a reference."""
-        entries = _read_entries(_resolved_lockfile_path(lockfile_path))
+        requirements_file: str | None,
+    ) -> ContributionSelection:
+        """Resolve exact entries against one verified manifest and lock snapshot."""
+        lockfile = _resolved_lockfile_path(lockfile_path).absolute()
+        payload, digest = _read_payload(lockfile)
+        entries = _parse_entries(payload)
+        manifest = _manifest_path(lockfile, payload["requirements_file"], requirements_file)
+        selected: list[ContributionLockfileEntry] = []
+        targets: set[str] = set()
+        catalog_paths: list[PurePosixPath] = []
+        eligible_by_name: dict[str, list[ContributionLockfileEntry]] = {}
         for parsed in entries:
-            if (
-                parsed.entry.requirement == reference.requirement
-                and parsed.desired
-                and parsed.status in PUBLISHABLE_STATUSES
-            ):
-                return parsed.entry
-
-        msg = f"no lockfile entry found for {reference.requirement}"
-        raise ContributionLockfileEntryNotFoundError(msg)
+            entry = parsed.entry
+            target = _portable_target(entry)
+            if entry.target_id in targets:
+                msg = "ritebook.lock contains duplicate target identities"
+                raise ContributionLockfileReadError(msg)
+            targets.add(entry.target_id)
+            if parsed.desired and parsed.status in PUBLISHABLE_STATUSES:
+                eligible_by_name.setdefault(entry.requirement, []).append(
+                    replace(entry, target=str(manifest.parent / target))
+                )
+        for reference in references:
+            eligible = eligible_by_name.get(reference.requirement, [])
+            if len(eligible) != 1:
+                msg = (
+                    f"no lockfile entry found for {reference.requirement}"
+                    if not eligible
+                    else f"multiple lockfile entries found for {reference.requirement}"
+                )
+                raise ContributionLockfileEntryNotFoundError(msg)
+            entry = eligible[0]
+            if reference.index_name != entry.index_name or reference.skill_name != entry.skill_name:
+                msg = f"inconsistent lockfile identity for {reference.requirement}"
+                raise ContributionLockfileReadError(msg)
+            path = PurePosixPath(entry.skill_path)
+            if any(path.is_relative_to(prior) or prior.is_relative_to(path) for prior in catalog_paths):
+                msg = f"overlapping source skill directories for {reference.requirement}"
+                raise ContributionLockfileReadError(msg)
+            catalog_paths.append(path)
+            selected.append(entry)
+        return ContributionSelection(tuple(selected), str(lockfile), str(manifest), digest)
 
 
 def _resolved_lockfile_path(lockfile_path: str | None) -> Path:
@@ -92,19 +130,25 @@ def _resolved_lockfile_path(lockfile_path: str | None) -> Path:
     return Path(lockfile_path).expanduser()
 
 
-def _read_entries(path: Path) -> tuple[_ParsedEntry, ...]:
-    payload = _read_payload(path)
+def _parse_entries(payload: dict[str, object]) -> tuple[_ParsedEntry, ...]:
     schema_version = payload.get("schema_version")
-    if schema_version != SCHEMA_VERSION:
-        msg = f"unsupported lockfile schema_version: {schema_version}"
+    if type(schema_version) is not int or schema_version != SCHEMA_VERSION:
+        detail = f": {schema_version}" if type(schema_version) is int else ""
+        msg = f"unsupported lockfile schema_version{detail}; regenerate ritebook.lock with skills sync"
         raise ContributionLockfileReadError(msg)
     if set(payload) != ROOT_FIELDS:
         msg = "ritebook.lock schema-v3 root is malformed"
         raise ContributionLockfileReadError(msg)
-    if not isinstance(payload.get("requirements_file"), str) or not payload["requirements_file"]:
+    manifest_reference = payload.get("requirements_file")
+    if not isinstance(manifest_reference, str) or not manifest_reference:
         msg = "ritebook.lock must contain a non-empty requirements_file"
         raise ContributionLockfileReadError(msg)
-    if payload.get("state") not in {"complete", "partial"}:
+    try:
+        require_portable_manifest_reference(manifest_reference)
+    except ValueError as err:
+        msg = "ritebook.lock requires a portable manifest reference; regenerate it with skills sync"
+        raise ContributionLockfileReadError(msg) from err
+    if payload.get("state") not in ("complete", "partial"):
         msg = "ritebook.lock schema-v3 root is malformed"
         raise ContributionLockfileReadError(msg)
     _validate_issues(payload.get("issues"))
@@ -116,22 +160,68 @@ def _read_entries(path: Path) -> tuple[_ParsedEntry, ...]:
     return tuple(_entry_from_json(entry, position=position) for position, entry in enumerate(skills))
 
 
-def _read_payload(path: Path) -> dict[str, Any]:
+def _read_payload(path: Path) -> tuple[dict[str, object], str]:
+    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
+        msg = "lockfile path must not use symbolic links"
+        raise ContributionLockfileReadError(msg)
+    if not path.is_file():
+        msg = f"lockfile cannot be read: {path}"
+        raise ContributionLockfileReadError(msg)
     try:
-        content = path.read_text(encoding="utf-8")
+        content = path.read_bytes()
     except OSError as err:
         msg = f"lockfile cannot be read: {path}"
         raise ContributionLockfileReadError(msg) from err
 
     try:
-        payload = json.loads(content)
-    except json.JSONDecodeError as err:
+        payload = decode_strict_json(content.decode("utf-8"))
+    except ValueError as err:
         msg = f"lockfile is not valid JSON: {path}"
         raise ContributionLockfileReadError(msg) from err
     if not isinstance(payload, dict):
         msg = "ritebook.lock must contain a JSON object"
         raise ContributionLockfileReadError(msg)
-    return cast("dict[str, Any]", payload)
+    return cast("dict[str, object]", payload), f"sha256:{hashlib.sha256(content).hexdigest()}"
+
+
+def _manifest_path(lockfile: Path, stored: object, provided: str | None) -> Path:
+    if provided is not None:
+        manifest = Path(provided).expanduser().absolute()
+    elif lockfile.name == "ritebook.lock" and stored == "ritebook.toml":
+        manifest = lockfile.with_name("ritebook.toml")
+    elif isinstance(stored, str) and "/" in stored:
+        try:
+            relative = validate_portable_relative_posix_path(stored, field_name="Requirements file")
+        except ValueError as err:
+            raise _ambiguous_manifest_error() from err
+        manifest = lockfile.parent / relative
+    else:
+        raise _ambiguous_manifest_error()
+    if not manifest.is_file() or manifest.is_symlink() or any(parent.is_symlink() for parent in manifest.parents):
+        msg = "requirements file is unavailable or unsafe; supply --file <manifest>"
+        raise ContributionLockfileReadError(msg)
+    try:
+        return manifest.resolve(strict=True)
+    except OSError as err:
+        raise _ambiguous_manifest_error() from err
+
+
+def _ambiguous_manifest_error() -> ContributionLockfileReadError:
+    return ContributionLockfileReadError(
+        "lockfile does not identify an unambiguous requirements file; supply --file <manifest>"
+    )
+
+
+def _portable_target(entry: ContributionLockfileEntry) -> str:
+    try:
+        target = require_portable_sync_target(entry.target)
+        expected = sync_target_id(target)
+    except ValueError as err:
+        raise ContributionLockfileReadError(str(err)) from err
+    if expected != entry.target_id:
+        msg = f"lockfile target_id does not match the portable target for {entry.requirement}"
+        raise ContributionLockfileReadError(msg)
+    return target
 
 
 def _validate_issues(value: object) -> None:
@@ -195,7 +285,11 @@ def _entry_from_json(entry: object, *, position: int) -> _ParsedEntry:
                 "register the index from a Git URL and regenerate ritebook.lock"
             )
             raise ContributionLockfileReadError(msg)
+        if source_type != "git_url":
+            msg = "ritebook.lock contains an unsupported source type"
+            raise ContributionLockfileReadError(msg)
         require_safe_persisted_source(source, source_type)
+        require_portable_git_url(source)
         target_id = _required_str(typed_entry, "target_id", position=position)
         installed_tree_digest = _required_str(
             typed_entry,
@@ -263,6 +357,7 @@ def _entry_from_json(entry: object, *, position: int) -> _ParsedEntry:
                     position=position,
                 ),
                 installed_tree_digest=installed_tree_digest,
+                target_id=target_id,
             ),
             desired=desired,
             status=status,

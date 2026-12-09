@@ -41,6 +41,15 @@ def test_filesystem_installer_rejects_broad_absolute_targets(target: str) -> Non
         FilesystemSkillInstallerAdapter().plan_target(target)
 
 
+def test_filesystem_installer_rejects_nonportable_target_text(tmp_path: Path) -> None:
+    target = tmp_path / "unsafe\nname"
+
+    with pytest.raises(UnsafeInstallPathError, match="portable Unicode"):
+        FilesystemSkillInstallerAdapter().plan_target(str(target))
+
+    assert not target.exists()
+
+
 def test_filesystem_installer_rejects_current_working_directory_target(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

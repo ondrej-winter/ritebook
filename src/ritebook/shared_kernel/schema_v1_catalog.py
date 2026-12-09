@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -39,6 +40,10 @@ class SchemaV1CatalogError(ValueError):
     """Report a strict schema-v1 catalog contract violation."""
 
 
+class SchemaV1CatalogOrderError(SchemaV1CatalogError):
+    """Report a valid catalog structure with noncanonical entry order."""
+
+
 @dataclass(frozen=True, order=True)
 class SchemaV1Skill:
     """One validated portable schema-v1 skill entry."""
@@ -70,7 +75,10 @@ def parse_schema_v1_catalog_bytes(content: bytes) -> SchemaV1Catalog:
     _require_exact_members(root, expected=ROOT_MEMBERS, object_name="root object")
 
     schema_version = root["schema_version"]
-    if type(schema_version) is not int or schema_version != SCHEMA_V1:
+    if type(schema_version) is not int:
+        msg = "index schema_version must be an integer."
+        raise SchemaV1CatalogError(msg)
+    if schema_version != SCHEMA_V1:
         msg = f"unsupported index schema_version: {schema_version}"
         raise SchemaV1CatalogError(msg)
 
@@ -108,6 +116,10 @@ def parse_schema_v1_catalog_bytes(content: bytes) -> SchemaV1Catalog:
         raise SchemaV1CatalogError(msg) from err
     except ValueError as err:
         raise SchemaV1CatalogError(str(err)) from err
+
+    if any(left.path > right.path for left, right in pairwise(skills)):
+        msg = "ritebook-index.json skills must be sorted by path."
+        raise SchemaV1CatalogOrderError(msg)
 
     return SchemaV1Catalog(
         published_name=published_name,

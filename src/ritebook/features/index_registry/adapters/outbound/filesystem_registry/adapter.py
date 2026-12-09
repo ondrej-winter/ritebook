@@ -66,12 +66,12 @@ class FilesystemIndexRegistry:
 
     def get(self, name: str, registry_path: str | None) -> RegisteredIndex | None:
         """Return a registered index by name when present."""
-        with self._read_transaction(registry_path) as transaction:
+        with self.read_transaction(registry_path) as transaction:
             return transaction.get(name)
 
     def list(self, registry_path: str | None) -> tuple[RegisteredIndex, ...]:
         """Return all registered indexes in deterministic name order."""
-        with self._read_transaction(registry_path) as transaction:
+        with self.read_transaction(registry_path) as transaction:
             return transaction.list()
 
     def upsert(self, entry: RegisteredIndex, registry_path: str | None) -> None:
@@ -110,10 +110,11 @@ class FilesystemIndexRegistry:
         finally:
             _release_lock(lock)
 
-    def _read_transaction(
+    def read_transaction(
         self,
         registry_path: str | None,
     ) -> AbstractContextManager[_FilesystemIndexRegistryTransaction]:
+        """Hold the selected registry snapshot under a shared lock."""
         return self._transaction(registry_path, exclusive=False)
 
     @contextmanager

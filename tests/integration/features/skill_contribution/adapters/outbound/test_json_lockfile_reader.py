@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from ritebook.features.skill_contribution.adapters.outbound.json_lockfile import
     JsonContributionLockfileReader,
 )
 from ritebook.features.skill_contribution.application.dtos import (
+    ContributionLockfileEntry,
     ContributionSkillReference,
 )
 from ritebook.features.skill_contribution.application.errors import (
@@ -18,7 +20,7 @@ from ritebook.features.skill_contribution.application.errors import (
 def test_json_lockfile_reader_resolves_exact_requirement(tmp_path: Path) -> None:
     lockfile_path = write_lockfile(tmp_path, skills=[lockfile_entry()])
 
-    result = JsonContributionLockfileReader().resolve_entry(
+    result = resolve_entry(
         ContributionSkillReference.parse("platform-skills/code-review"),
         str(lockfile_path),
     )
@@ -28,7 +30,7 @@ def test_json_lockfile_reader_resolves_exact_requirement(tmp_path: Path) -> None
     assert result.source_branch == "refs/heads/main"
     assert result.index_digest == f"sha256:{'b' * 64}"
     assert result.installed_tree_digest == f"sha256:{'c' * 64}"
-    assert result.target == ".agents/skills/code-review"
+    assert result.target == str(tmp_path / ".agents/skills/code-review")
 
 
 def test_json_lockfile_reader_defaults_to_repo_lockfile(
@@ -38,7 +40,7 @@ def test_json_lockfile_reader_defaults_to_repo_lockfile(
     write_lockfile(tmp_path, skills=[lockfile_entry()])
     monkeypatch.chdir(tmp_path)
 
-    result = JsonContributionLockfileReader().resolve_entry(
+    result = resolve_entry(
         ContributionSkillReference.parse("platform-skills/code-review"),
         None,
     )
@@ -61,7 +63,7 @@ def test_json_lockfile_reader_resolves_exact_collection_child_requirement(
         ],
     )
 
-    result = JsonContributionLockfileReader().resolve_entry(
+    result = resolve_entry(
         ContributionSkillReference.parse(
             "platform-skills/software-development/code-review",
         ),
@@ -86,7 +88,7 @@ def test_json_lockfile_reader_accepts_safe_repository_path_segments(
         ],
     )
 
-    result = JsonContributionLockfileReader().resolve_entry(
+    result = resolve_entry(
         ContributionSkillReference.parse("platform-skills/code-review"),
         str(lockfile_path),
     )
@@ -116,13 +118,13 @@ def test_json_lockfile_reader_does_not_resolve_nested_skill_by_name(
     )
 
     with pytest.raises(ContributionLockfileEntryNotFoundError, match="no lockfile"):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
 
 
-def test_json_lockfile_reader_resolves_by_qualified_requirement_not_index_name(
+def test_json_lockfile_reader_rejects_mismatched_index_alias(
     tmp_path: Path,
 ) -> None:
     lockfile_path = write_lockfile(
@@ -135,13 +137,11 @@ def test_json_lockfile_reader_resolves_by_qualified_requirement_not_index_name(
         ],
     )
 
-    result = JsonContributionLockfileReader().resolve_entry(
-        ContributionSkillReference.parse("platform-skills/code-review"),
-        str(lockfile_path),
-    )
-
-    assert result.requirement == "platform-skills/code-review"
-    assert result.index_name == "other-skills"
+    with pytest.raises(ContributionLockfileReadError, match="inconsistent lockfile identity"):
+        resolve_entry(
+            ContributionSkillReference.parse("platform-skills/code-review"),
+            str(lockfile_path),
+        )
 
 
 def test_json_lockfile_reader_does_not_expand_path_prefixes(tmp_path: Path) -> None:
@@ -157,7 +157,7 @@ def test_json_lockfile_reader_does_not_expand_path_prefixes(tmp_path: Path) -> N
     )
 
     with pytest.raises(ContributionLockfileEntryNotFoundError, match="no lockfile"):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/software-development"),
             str(lockfile_path),
         )
@@ -182,7 +182,7 @@ def test_json_lockfile_reader_requires_exact_requirement_for_duplicate_names(
         ],
     )
 
-    result = JsonContributionLockfileReader().resolve_entry(
+    result = resolve_entry(
         ContributionSkillReference.parse("platform-skills/review/code-review"),
         str(lockfile_path),
     )
@@ -207,7 +207,7 @@ def test_json_lockfile_reader_does_not_fall_back_to_repository_skill_path(
     )
 
     with pytest.raises(ContributionLockfileEntryNotFoundError, match="no lockfile"):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
@@ -215,7 +215,7 @@ def test_json_lockfile_reader_does_not_fall_back_to_repository_skill_path(
 
 def test_json_lockfile_reader_rejects_missing_lockfile(tmp_path: Path) -> None:
     with pytest.raises(ContributionLockfileReadError, match="cannot be read"):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(tmp_path / "missing.lock"),
         )
@@ -226,7 +226,7 @@ def test_json_lockfile_reader_rejects_invalid_json(tmp_path: Path) -> None:
     lockfile_path.write_text("not-json", encoding="utf-8")
 
     with pytest.raises(ContributionLockfileReadError, match="not valid JSON"):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
@@ -237,7 +237,7 @@ def test_json_lockfile_reader_rejects_non_object_payload(tmp_path: Path) -> None
     lockfile_path.write_text("[]", encoding="utf-8")
 
     with pytest.raises(ContributionLockfileReadError, match="JSON object"):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
@@ -255,7 +255,7 @@ def test_json_lockfile_reader_rejects_credential_bearing_source(tmp_path: Path) 
     )
 
     with pytest.raises(ContributionLockfileReadError) as exc_info:
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
@@ -288,7 +288,7 @@ def test_json_lockfile_reader_rejects_local_sources(
     )
 
     with pytest.raises(ContributionLockfileReadError) as exc_info:
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
@@ -312,7 +312,7 @@ def test_json_lockfile_reader_rejects_unsupported_schema(
         ContributionLockfileReadError,
         match=rf"unsupported lockfile schema_version: {schema_version}",
     ):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
@@ -322,7 +322,7 @@ def test_json_lockfile_reader_rejects_missing_skills_array(tmp_path: Path) -> No
     lockfile_path = write_lockfile(tmp_path, overrides={"skills": None})
 
     with pytest.raises(ContributionLockfileReadError, match="skills array"):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
@@ -332,7 +332,7 @@ def test_json_lockfile_reader_rejects_non_object_skill_entries(tmp_path: Path) -
     lockfile_path = write_lockfile(tmp_path, skills=["code-review"])
 
     with pytest.raises(ContributionLockfileReadError, match="JSON objects"):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
@@ -365,7 +365,7 @@ def test_json_lockfile_reader_rejects_missing_required_string_fields(
     lockfile_path = write_lockfile(tmp_path, skills=[entry])
 
     with pytest.raises(ContributionLockfileReadError, match=field_name):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
@@ -379,7 +379,7 @@ def test_json_lockfile_reader_rejects_missing_index_schema_version(
     lockfile_path = write_lockfile(tmp_path, skills=[entry])
 
     with pytest.raises(ContributionLockfileReadError, match="index_schema_version"):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
@@ -402,7 +402,7 @@ def test_json_lockfile_reader_does_not_select_non_publishable_entry(
     )
 
     with pytest.raises(ContributionLockfileEntryNotFoundError, match="no lockfile"):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
@@ -422,7 +422,7 @@ def test_json_lockfile_reader_rejects_malformed_schema_v3_root(
     lockfile_path = write_lockfile(tmp_path, overrides=payload_override)
 
     with pytest.raises(ContributionLockfileReadError, match="malformed"):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
@@ -437,7 +437,7 @@ def test_json_lockfile_reader_rejects_unknown_schema_v3_entry_fields(
     )
 
     with pytest.raises(ContributionLockfileReadError, match="malformed"):
-        JsonContributionLockfileReader().resolve_entry(
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
@@ -449,11 +449,31 @@ def test_json_lockfile_reader_rejects_malformed_entry_fields(tmp_path: Path) -> 
         skills=[lockfile_entry(skill_path="../code-review")],
     )
 
-    with pytest.raises(ContributionLockfileReadError, match="safe relative POSIX path"):
-        JsonContributionLockfileReader().resolve_entry(
+    with pytest.raises(ContributionLockfileReadError, match="literal relative POSIX path"):
+        resolve_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
+
+
+def test_json_lockfile_reader_rejects_invalid_manifest_reference_even_with_explicit_file(tmp_path: Path) -> None:
+    lockfile = write_lockfile(tmp_path, overrides={"requirements_file": str(tmp_path / "manifest.toml")})
+    reference = ContributionSkillReference.parse("platform-skills/code-review")
+
+    with pytest.raises(ContributionLockfileReadError, match="requires a portable manifest reference"):
+        JsonContributionLockfileReader().select((reference,), str(lockfile), str(tmp_path / "ritebook.toml"))
+
+
+def test_json_lockfile_reader_rejects_target_id_inconsistent_with_portable_target(tmp_path: Path) -> None:
+    lockfile = write_lockfile(tmp_path, skills=[lockfile_entry(target_id=f"sha256:{'d' * 64}")])
+    reference = ContributionSkillReference.parse("platform-skills/code-review")
+
+    with pytest.raises(ContributionLockfileReadError, match="target_id does not match"):
+        resolve_entry(reference, str(lockfile))
+
+
+def resolve_entry(reference: ContributionSkillReference, lockfile: str | None) -> ContributionLockfileEntry:
+    return JsonContributionLockfileReader().select((reference,), lockfile, None).entries[0]
 
 
 def write_lockfile(
@@ -472,6 +492,7 @@ def write_lockfile(
     if overrides is not None:
         payload.update(overrides)
     lockfile_path = tmp_path / "ritebook.lock"
+    (tmp_path / "ritebook.toml").write_text("", encoding="utf-8")
     lockfile_path.write_text(json.dumps(payload), encoding="utf-8")
     return lockfile_path
 
@@ -496,4 +517,8 @@ def lockfile_entry(**overrides: object) -> dict[str, object]:
         "status": "materialized",
     }
     entry.update(overrides)
+    if "target" not in overrides:
+        entry["target"] = f".agents/skills/{str(entry['requirement']).split('/', 1)[-1]}"
+    if "target_id" not in overrides:
+        entry["target_id"] = f"sha256:{hashlib.sha256(str(entry['target']).encode()).hexdigest()}"
     return entry

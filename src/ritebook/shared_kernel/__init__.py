@@ -25,6 +25,7 @@ from ritebook.shared_kernel.schema_v1_catalog import (
     MAX_SCHEMA_V1_SKILL_ENTRIES,
     SchemaV1Catalog,
     SchemaV1CatalogError,
+    SchemaV1CatalogOrderError,
     SchemaV1Skill,
     parse_schema_v1_catalog_bytes,
 )
@@ -61,6 +62,7 @@ __all__ = [
     "PortablePathValidationReason",
     "SchemaV1Catalog",
     "SchemaV1CatalogError",
+    "SchemaV1CatalogOrderError",
     "SchemaV1Skill",
     "StrictJsonError",
     "StrictJsonValidationReason",

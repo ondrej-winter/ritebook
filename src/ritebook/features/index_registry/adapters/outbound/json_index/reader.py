@@ -15,6 +15,7 @@ from ritebook.features.index_registry.application.errors import (
 from ritebook.shared_kernel import (
     SchemaV1Catalog,
     SchemaV1CatalogError,
+    SchemaV1CatalogOrderError,
     parse_schema_v1_catalog_bytes,
 )
 
@@ -62,6 +63,9 @@ def _read_cached_bytes(index_path: Path) -> bytes:
 def _parse_catalog(content: bytes) -> SchemaV1Catalog:
     try:
         return parse_schema_v1_catalog_bytes(content)
+    except SchemaV1CatalogOrderError as err:
+        msg = f"{err} Republish the index with `indexes publish` and commit it at the source."
+        raise InvalidPublishedIndexError(msg) from err
     except SchemaV1CatalogError as err:
         message = str(err)
         if message.startswith("invalid schema-v1 catalog structure:"):

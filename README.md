@@ -159,19 +159,20 @@ Generate an index from the validated catalog:
 uv run ritebook indexes publish --skills-root <path> --name <published-name>
 ```
 
-Run `indexes publish` from the repository directory that will contain
-`ritebook-index.json`. The required `--skills-root` may be relative or absolute,
-but must resolve to that directory or a descendant. Ritebook stores it as a
-portable repository-relative `skills_root`. The required `--name` must be a stable
-single-segment kebab-case identifier such as `company-skills`. It becomes
-`index.name` in the generated index and the default consumer local alias.
+With Git on `PATH`, run `indexes publish` from the root of a public or private
+Git working tree. Specify `--skills-root` exactly once. It may be relative or
+absolute but must resolve to the working-tree root or a descendant. Ritebook
+stores it as a portable repository-relative `skills_root`. The required `--name`
+must be a stable single-segment kebab-case identifier such as `company-skills`.
+It becomes `index.name` in the generated index and the default consumer local alias.
 
 `indexes publish` uses the same validation flow as `skills lint`. It writes only
 when every discovered skill is valid, using that pass's immutable snapshot.
 
-Review the generated `ritebook-index.json` before committing it with the related
-skill changes. The [publisher specification](docs/specs/publisher-spec.md) defines
-generation and output safety; the
+Maintainers keep the index current and review and commit it with the related skill
+changes. Ritebook only generates the local file; it does not check freshness,
+commit, or push. The [publisher specification](docs/specs/publisher-spec.md)
+defines generation and output safety; the
 [shared catalog contract](docs/specs/shared-catalog-contract-spec.md) defines
 schema-v1 fields, paths, and input limits.
 
@@ -211,13 +212,17 @@ uv run ritebook indexes add \
 Each index has a publisher-owned name in `ritebook-index.json` and a local alias
 in the consumer registry. The alias defaults to the published name. `--alias`
 changes only the local namespace used for cache paths, updates, listing, and
-skill references; it does not rewrite publisher metadata. If a project shares
-alias-based references in `ritebook.toml` or `ritebook.lock`, collaborators and
-CI must register the source with the same alias.
+skill references; it does not rewrite publisher metadata. If a project does not
+declare a source for an alias in `ritebook.toml`, collaborators and CI must
+register that source under the same alias before syncing.
 
 Registry schema v2 records whether an alias came from the published name or an
 explicit `--alias`. Legacy schema-v1 registries require the force recovery
 described below.
+
+Consumers reject a publisher index whose `skills` array is not sorted by path.
+If an index is rejected for this reason, regenerate it with `indexes publish`,
+commit it at the source, then refresh the registered alias.
 
 Refresh a registered index from its remembered Git source:
 
@@ -447,6 +452,33 @@ Refresh referenced indexes and process the skills declared by the default
 uv run ritebook skills sync
 ```
 
+Declare a catalog in the checkout to sync without a prior `indexes add`:
+
+```toml
+[indexes.platform-skills]
+source = "git@github.com:company/platform-skills.git"
+branch = "stable" # Optional; normal sync otherwise follows the remote default.
+
+[targets]
+agents = ".agents/skills"
+
+[[skills]]
+name = "platform-skills/code-review"
+target = "agents"
+```
+
+Declared bindings are scoped to the selected requirements file and do not appear
+in the global registry. A conflicting global registration for a declared alias
+fails before Git access, even with `--force`. An undeclared alias uses the global
+registry. Sync validates declarations and checks the full set of resolved
+targets for conflicts before committing any new catalog binding.
+
+Run `uv run ritebook skills sync --skip-index-refresh` to reuse the existing
+verified bindings without selecting newer commits. This may retrieve a missing
+bound Git object, but does not refresh or advance a catalog. Run normal sync to
+establish or repair a declared binding; register or repair a global alias
+explicitly when an undeclared binding is missing or damaged.
+
 Use `--file` to read another requirements file, `--force` to replace any
 existing safe declared target directory with verified index content, and
 `--lockfile` to choose where generated lock state is written:
@@ -532,7 +564,7 @@ targets and preserves existing directories until reviewed force replacement.
 Shared `ritebook.lock` files have no forced private mode; Ritebook rejects
 credential-bearing standard source URLs before writing.
 
-Shared `ritebook.lock` entries require indexes registered from portable Git URLs.
+Shared `ritebook.lock` entries require catalog bindings from portable Git URLs.
 An index registered from a local repository path remains available for browsing
 and direct `skills install`, but `ritebook skills sync` rejects it before copying
 because machine-local paths are not commit-safe. To migrate, register the same
@@ -541,43 +573,52 @@ rerun `ritebook skills sync` to regenerate the lockfile.
 
 ## Contributing installed skill changes upstream
 
-After editing a repo-local skill installed from `ritebook.toml`, prepare one
-reviewable upstream contribution from its `ritebook.lock` provenance:
+After editing one or more repo-local skills installed from `ritebook.toml`,
+prepare one reviewable upstream contribution from their `ritebook.lock`
+provenance:
 
 ```bash
-uv run ritebook skills contribute platform-skills/code-review
+uv run ritebook skills contribute platform-skills/code-review platform-skills/testing
 ```
 
-The reference must be `<local-alias>/<skill-path>` and resolves by exact indexed
-path without falling back to `skill_name` or expanding collection-only references.
-By default, Ritebook reads `ritebook.lock` from the current working directory and
-creates or reuses an isolated Ritebook-owned checkout under
-`~/.cache/ritebook/contributions`. Tests and automation can override both paths:
+Each reference must be an exact `<local-alias>/<skill-path>` from the lockfile;
+collection selectors are not expanded. A group must share one verified source,
+branch, and installation baseline. By default, Ritebook reads `ritebook.lock`
+from the current working directory and locates installed targets relative to the
+requirements file. If the manifest cannot be determined unambiguously, supply
+`--file`. Reviews use a fresh checkout under `~/.cache/ritebook/contributions`
+and preserve earlier checkouts and edits.
 
 ```bash
 uv run ritebook skills contribute platform-skills/code-review \
   --lockfile <path-to-ritebook.lock> \
+  --file <path-to-ritebook.toml> \
   --contribution-root <checkout-root>
 ```
 
-Ritebook compares the installed skill with the current upstream skill. If the
-skill is unchanged, the command succeeds without creating a branch or commit:
+Ritebook compares the installed tree with its recorded baseline and the verified
+skill on the recorded upstream branch. An unchanged skill needs no branch or
+commit:
 
 ```text
 No local changes to publish for platform-skills/code-review
 ```
 
-When local changes exist, Ritebook copies only that skill into the isolated
-checkout, validates it, regenerates `ritebook-index.json`, and creates a local
-branch and commit. Branches use `ritebook/<skill-path-with-dashes>-<YYYYMMDDHHMMSS>`
-in UTC. For a portable Git URL source with a usable `origin`, output resembles:
+When an edited tree exactly matches the verified upstream skill, Ritebook updates
+only that entry's lockfile baseline and leaves the installed files untouched.
+For changes that still need review, Ritebook starts a fresh checkout from the
+locked commit, applies only the selected reviewable edits, and validates the
+catalog once to regenerate `ritebook-index.json`. It creates a single local
+branch and commit. The recorded branch remains the review target even when it
+has advanced; overlapping edits are left for Git to surface at review time.
 
 ```text
 Prepared contribution for platform-skills/code-review
-Branch: ritebook/code-review-20260718201534
+Branch: ritebook/skills-code-review-20260718201534
 Commit: 0123456789abcdef0123456789abcdef01234567
-Checkout: /path/to/contributions/0123456789abcdef/platform-skills-code-review-01234567
-Next: cd /path/to/contributions/0123456789abcdef/platform-skills-code-review-01234567 && git push origin ritebook/code-review-20260718201534
+Checkout: /path/to/contributions/0123456789abcdef/review-01234567
+Review target: stable
+Next: cd /path/to/contributions/0123456789abcdef/review-01234567 && git push origin ritebook/skills-code-review-20260718201534
 ```
 
 Ritebook does not run the suggested command, push a branch, or open a merge
@@ -591,10 +632,10 @@ Contribution publishing accepts only desired schema-v3 lock entries with
 `local_git_repo` entries fail before any contribution clone or Git operation,
 with guidance to re-register by Git URL and regenerate the lockfile.
 
-If the selected upstream skill path changed after the lockfile's
-`source_revision`, Ritebook stops without merging or overwriting the upstream
-change. Refresh/reinstall the skill and reconcile the changes manually
-before retrying.
+If a review commit exists but an already-upstream lockfile update fails, Ritebook
+exits nonzero and reports the retained checkout and commit. Inspect the reported
+lockfile outcome before retrying; failure after replacement may leave the new
+lockfile visible without confirmed durability.
 
 ## Publishing
 

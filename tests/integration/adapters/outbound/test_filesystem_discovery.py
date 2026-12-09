@@ -36,6 +36,29 @@ def test_discover_skill_files_skips_hidden_directories(tmp_path: Path) -> None:
     assert [skill.relative_dir for skill in discovered] == ["visible"]
 
 
+def test_discovery_uses_exact_entry_names_even_when_lookup_ignores_case(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    skills_root = tmp_path / "skills"
+    write_skill(skills_root / "variant" / "skill.md", "# Case variant\n")
+    write_skill(tmp_path / "linked-target" / "skill.md", "# Linked case variant\n")
+    (skills_root / "linked").symlink_to(tmp_path / "linked-target", target_is_directory=True)
+    original_is_file = Path.is_file
+
+    def case_insensitive_is_file(path: Path) -> bool:
+        return original_is_file(path) or (path.name == "SKILL.md" and original_is_file(path.with_name("skill.md")))
+
+    monkeypatch.setattr(Path, "is_file", case_insensitive_is_file)
+    assert (skills_root / "variant" / "SKILL.md").is_file()
+    assert (skills_root / "linked" / "SKILL.md").is_file()
+
+    result = discover_named_file_candidates(skills_root, file_name=SKILL_FILE_NAME)
+
+    assert result.files == ()
+    assert result.symlinks == ()
+
+
 def test_discover_skill_files_skips_symlinked_directories(tmp_path: Path) -> None:
     outside_root = tmp_path / "outside-root"
     skills_root = tmp_path / "skills"

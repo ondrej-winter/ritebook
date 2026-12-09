@@ -37,14 +37,14 @@ def run_add_index(
     stderr: TextIO,
 ) -> int:
     """Run add-index against the injected application port."""
-    command = AddIndexCommand(
-        source=args.source,
-        alias=args.alias,
-        force=args.force,
-        registry_path=args.registry_path,
-        cache_root=args.cache_root,
-    )
     try:
+        command = AddIndexCommand(
+            source=args.source,
+            alias=args.alias,
+            force=args.force,
+            registry_path=args.registry_path,
+            cache_root=args.cache_root,
+        )
         result = add_index.execute(command)
     except (IndexRegistryError, ValueError) as err:
         print(_error_message(err), file=stderr)
@@ -61,14 +61,14 @@ def run_update_index(
     stderr: TextIO,
 ) -> int:
     """Run update-index against the injected application port."""
-    command = UpdateIndexCommand(
-        name=args.name,
-        all=args.all,
-        force=args.force,
-        registry_path=args.registry_path,
-        cache_root=args.cache_root,
-    )
     try:
+        command = UpdateIndexCommand(
+            name=args.name,
+            all=args.all,
+            force=args.force,
+            registry_path=args.registry_path,
+            cache_root=args.cache_root,
+        )
         result = update_index.execute(command)
     except (IndexRegistryError, ValueError) as err:
         print(_error_message(err), file=stderr)
@@ -100,8 +100,8 @@ def run_list_indexes(
     stderr: TextIO,
 ) -> int:
     """Run list-indexes against the injected application port."""
-    command = ListIndexesCommand(registry_path=args.registry_path)
     try:
+        command = ListIndexesCommand(registry_path=args.registry_path)
         result = list_indexes.execute(command)
     except (IndexRegistryError, ValueError) as err:
         print(_error_message(err), file=stderr)
@@ -128,12 +128,12 @@ def run_list_skills(
     stderr: TextIO,
 ) -> int:
     """Run list-skills against the injected application port."""
-    command = ListSkillsCommand(
-        index_name=args.index_name,
-        registry_path=args.registry_path,
-        show_description=args.show_description,
-    )
     try:
+        command = ListSkillsCommand(
+            index_name=args.index_name,
+            registry_path=args.registry_path,
+            show_description=args.show_description,
+        )
         result = list_skills.execute(command)
     except (IndexRegistryError, ValueError) as err:
         print(_error_message(err), file=stderr)

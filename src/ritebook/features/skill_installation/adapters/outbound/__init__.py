@@ -5,9 +5,9 @@ from .filesystem_installer import (
     FilesystemSkillInstallerAdapter,
 )
 from .filesystem_sync_writer import FilesystemSyncWriterAdapter
-from .index_refresher import IndexRegistryRefresherAdapter
 from .index_registry_catalog import (
     IndexRegistrySkillCatalogAdapter,
+    IndexRegistrySyncCatalogAdapter,
 )
 from .installation_transaction import (
     FilesystemInstallationTransactionAdapter,
@@ -24,8 +24,8 @@ __all__ = [
     "FilesystemInstallationTransactionAdapter",
     "FilesystemSkillInstallerAdapter",
     "FilesystemSyncWriterAdapter",
-    "IndexRegistryRefresherAdapter",
     "IndexRegistrySkillCatalogAdapter",
+    "IndexRegistrySyncCatalogAdapter",
     "JsonInstallationStateAdapter",
     "LinterCommittedSkillValidatorAdapter",
     "SourceRepositoryAdapter",

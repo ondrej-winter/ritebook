@@ -203,6 +203,24 @@ def test_discover_headers_reports_frontmatter_parse_issues(
     ]
 
 
+def test_invalid_typed_yaml_is_reported_by_both_header_boundaries(tmp_path: Path) -> None:
+    invalid_file = tmp_path / "alpha" / "SKILL.md"
+    write_skill(invalid_file, "---\nname: alpha\ndescription: !!timestamp not-a-date\n---\n")
+    write_skill(tmp_path / "zeta" / "SKILL.md", "---\nname: [unclosed\n---\n")
+    adapter = FilesystemSkillHeaderDiscovery()
+
+    discovery = adapter.discover_headers(str(tmp_path))
+    explicit = adapter.read_header(str(invalid_file), "alpha")
+
+    assert discovery.discovered_skill_count == 2
+    assert tuple(issue.format() for issue in discovery.issues) == (
+        "alpha/SKILL.md: frontmatter must be valid YAML.",
+        "zeta/SKILL.md: frontmatter must be valid YAML.",
+    )
+    assert isinstance(explicit, SkillValidationIssue)
+    assert explicit.message == "frontmatter must be valid YAML."
+
+
 def test_discover_headers_reports_invalid_utf8_and_continues(
     tmp_path: Path,
 ) -> None:

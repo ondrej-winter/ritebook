@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+from typing import Never, override
 
 from ritebook import __version__
+from ritebook.shared_kernel import escape_terminal_control_characters
 
 LINT_SKILLS_COMMAND = "lint-skills"
 PUBLISH_INDEX_COMMAND = "publish-index"
@@ -17,9 +19,17 @@ INSTALL_COMMAND = "install"
 PUBLISH_SKILL_CHANGE_COMMAND = "publish-skill-change"
 
 
+class _TerminalSafeArgumentParser(argparse.ArgumentParser):
+    """Keep control characters from user input out of parser diagnostics."""
+
+    @override
+    def error(self, message: str) -> Never:
+        super().error(escape_terminal_control_characters(message))
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the Ritebook command-line argument parser."""
-    parser = argparse.ArgumentParser(
+    parser = _TerminalSafeArgumentParser(
         prog="ritebook",
         description="Manage Agent Skills and published skill indexes.",
         epilog="Run 'ritebook <group> <command> --help' for command-specific help.",
@@ -95,14 +105,15 @@ def _add_publish_index_parser(
     parser = commands.add_parser(
         "publish",
         help="Generate a publisher skill index.",
-        description=("Validate skills and write ritebook-index.json in the current directory."),
+        description="Validate skills and write ritebook-index.json at the root of a Git working tree.",
     )
     _set_command_default(parser, PUBLISH_INDEX_COMMAND)
     parser.add_argument(
         "--skills-root",
+        action="append",
         required=True,
         metavar="PATH",
-        help="Root directory to scan; it must be inside the output directory.",
+        help="One root directory to scan, at or below the Git working-tree root.",
     )
     parser.add_argument(
         "--name",
@@ -272,6 +283,11 @@ def _add_install_parser(
         help="Requirements file to read (default: ritebook.toml).",
     )
     parser.add_argument(
+        "--skip-index-refresh",
+        action="store_true",
+        help="Use verified existing index bindings without advancing their snapshots.",
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
         help="Replace existing declared safe target directories.",
@@ -293,12 +309,13 @@ def _add_publish_skill_change_parser(
 ) -> None:
     parser = commands.add_parser(
         "contribute",
-        help="Prepare one installed skill change for review.",
-        description="Prepare a reviewable branch and commit for one installed skill.",
+        help="Prepare selected installed skill changes for review.",
+        description="Prepare one local review from exact installed skill references.",
     )
     _set_command_default(parser, PUBLISH_SKILL_CHANGE_COMMAND)
     parser.add_argument(
         "skill_reference",
+        nargs="+",
         metavar="SKILL",
         help="Fully qualified <local-alias>/<skill-path> reference.",
     )
@@ -306,6 +323,12 @@ def _add_publish_skill_change_parser(
         "--lockfile",
         metavar="PATH",
         help="Override the ritebook.lock path.",
+    )
+    parser.add_argument(
+        "--file",
+        dest="requirements_file",
+        metavar="PATH",
+        help="Select the manifest used to resolve installed targets.",
     )
     parser.add_argument(
         "--contribution-root",

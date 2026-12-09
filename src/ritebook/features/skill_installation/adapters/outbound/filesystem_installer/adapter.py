@@ -31,6 +31,7 @@ from ritebook.features.skill_installation.application.errors import (
     InstallationPersistenceError,
     UnsafeInstallPathError,
 )
+from ritebook.shared_kernel.text_safety import require_portable_text
 
 if TYPE_CHECKING:
     from ritebook.features.skill_installation.application.dtos import (
@@ -152,6 +153,20 @@ class FilesystemSkillInstallerAdapter:
             raise InstallationPersistenceError(msg) from err
 
 
+def snapshot_installed_skill(source: Path, destination: Path) -> str:
+    """Copy one inspected tree safely, returning the exact copied content digest."""
+    digest = canonical_tree_digest(source)
+    with (
+        open_verified_directory(source, create=False, label="installed skill target") as source_fd,
+        open_verified_directory(destination, create=False, label="contribution snapshot") as destination_fd,
+    ):
+        _copy_directory(source_fd, destination_fd)
+    if canonical_tree_digest(destination) != digest or canonical_tree_digest(source) != digest:
+        msg = "installed skill changed while being inspected"
+        raise UnsafeInstallPathError(msg)
+    return digest
+
+
 def _resolve_source_directory(
     repository_path: Path,
     skill: InstallableSkill,
@@ -218,8 +233,13 @@ def _safe_target_path(value: str) -> Path:
     if not value or not str(target_path):
         msg = "target path must not be empty"
         raise UnsafeInstallPathError(msg)
-    _require_no_symlink_components(target_path, value)
     absolute = absolute_path(target_path)
+    try:
+        require_portable_text(value, field_name="Install target path")
+        require_portable_text(str(absolute), field_name="Canonical install target path")
+    except ValueError as err:
+        raise UnsafeInstallPathError(str(err)) from err
+    _require_no_symlink_components(target_path, value)
     home = absolute_path(Path.home())
     cwd = absolute_path(Path.cwd())
     if absolute == Path(absolute.anchor):

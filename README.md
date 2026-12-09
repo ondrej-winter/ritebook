@@ -121,7 +121,7 @@ uv run ritebook --version
 Ritebook groups operations by resource:
 
 ```text
-ritebook skills <lint|list|install|sync|contribute> ...
+ritebook skills <lint|list|install|init|sync|contribute> ...
 ritebook indexes <publish|add|list|update> ...
 ```
 
@@ -493,9 +493,9 @@ uv run ritebook skills sync \
 
 `target = "nickname"` resolves to `<targets.nickname>/<final-skill-name>`.
 `target_path` specifies the exact target path for that skill entry. Each entry
-must use exactly one of `target` or `target_path`. Sync targets are portable
-paths relative to the requirements-file directory; absolute paths and parent
-traversal are rejected.
+must use exactly one of `target` or `target_path`. Project sync targets are
+relative to the requirements-file directory. All sync targets use portable
+paths: absolute paths, `~/`, and parent traversal are rejected.
 
 In `ritebook.toml` only, a one-segment selector may select an implicit
 first-level collection. For example, `platform-skills/browser` expands to the
@@ -571,9 +571,50 @@ because machine-local paths are not commit-safe. To migrate, register the same
 published index from its Git URL, keeping the local alias when applicable, then
 rerun `ritebook skills sync` to regenerate the lockfile.
 
+### Sync personal skills across projects
+
+```bash
+ritebook skills init --user
+# Edit ~/.config/ritebook.toml and add the skills you want.
+ritebook skills sync --user
+```
+
+Init creates a starter file without overwriting an existing one or installing
+anything. Its target nicknames map to these personal skill directories:
+
+| Target | Directory |
+| --- | --- |
+| `claude` | [Claude Code](https://code.claude.com/docs/en/skills#where-skills-live): `~/.claude/skills` |
+| `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) and [VS Code](https://code.visualstudio.com/docs/agents/reference/agent-skills-reference): `~/.copilot/skills` |
+| `codex` | [Codex](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills): `~/.agents/skills` |
+
+Use aliases already registered with `ritebook indexes add` or add
+`[indexes.<alias>]` declarations to the manifest. For example, replace the
+starter `skills` array with the following to install the same skill for two
+clients:
+
+```toml
+skills = [
+  { name = "platform-skills/code-review", target = "claude" },
+  { name = "platform-skills/code-review", target = "copilot" },
+]
+```
+
+Add custom nicknames under `[targets]` for other clients. Write paths relative
+to home, such as `.config/my-agent/skills`, not `~/.config/my-agent/skills`.
+Personal paths use the home directory as their root only when the selected
+manifest is `~/.config/ritebook.toml`. A project manifest still uses its own
+directory, and project sync does not fall back to personal settings.
+
+Run `ritebook skills sync --user` again from any directory to refresh the
+selected indexes and update unchanged managed installations. The command keeps a
+separate `~/.config/ritebook.lock` and preserves unmanaged directories and local
+edits by default. It does not schedule background updates. Do not manage the
+same installation directory from multiple manifests.
+
 ## Contributing installed skill changes upstream
 
-After editing one or more repo-local skills installed from `ritebook.toml`,
+After editing one or more skills installed from `ritebook.toml`,
 prepare one reviewable upstream contribution from their `ritebook.lock`
 provenance:
 
@@ -584,10 +625,11 @@ uv run ritebook skills contribute platform-skills/code-review platform-skills/te
 Each reference must be an exact `<local-alias>/<skill-path>` from the lockfile;
 collection selectors are not expanded. A group must share one verified source,
 branch, and installation baseline. By default, Ritebook reads `ritebook.lock`
-from the current working directory and locates installed targets relative to the
-requirements file. If the manifest cannot be determined unambiguously, supply
-`--file`. Reviews use a fresh checkout under `~/.cache/ritebook/contributions`
-and preserve earlier checkouts and edits.
+from the current working directory and locates project targets relative to the
+requirements file. For personal skills, pass `--lockfile ~/.config/ritebook.lock`;
+the reference must identify one installed copy. If the manifest cannot be
+determined unambiguously, supply `--file`. Reviews use a fresh checkout under
+`~/.cache/ritebook/contributions` and preserve earlier checkouts and edits.
 
 ```bash
 uv run ritebook skills contribute platform-skills/code-review \

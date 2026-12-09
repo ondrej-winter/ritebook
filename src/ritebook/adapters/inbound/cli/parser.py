@@ -16,6 +16,7 @@ LIST_SKILLS_COMMAND = "list-skills"
 UPDATE_INDEX_COMMAND = "update-index"
 INSTALL_SKILL_COMMAND = "install-skill"
 INSTALL_COMMAND = "install"
+INIT_USER_COMMAND = "init-user"
 PUBLISH_SKILL_CHANGE_COMMAND = "publish-skill-change"
 
 
@@ -57,11 +58,12 @@ def _add_commands(commands: argparse._SubParsersAction) -> None:
     skill_commands = skills.add_subparsers(
         dest="skill_command",
         required=True,
-        metavar="{lint,list,install,sync,contribute}",
+        metavar="{lint,list,install,init,sync,contribute}",
     )
     _add_lint_skills_parser(skill_commands)
     _add_list_skills_parser(skill_commands)
     _add_install_skill_parser(skill_commands)
+    _add_init_user_parser(skill_commands)
     _add_install_parser(skill_commands)
     _add_publish_skill_change_parser(skill_commands)
 
@@ -266,6 +268,16 @@ def _add_install_skill_parser(
     )
 
 
+def _add_init_user_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(
+        "init",
+        help="Create a starter requirements file.",
+        description="Create ~/.config/ritebook.toml without overwriting an existing file.",
+    )
+    _set_command_default(parser, INIT_USER_COMMAND)
+    parser.add_argument("--user", required=True, action="store_true", help="Initialize personal skill requirements.")
+
+
 def _add_install_parser(
     commands: argparse._SubParsersAction,
 ) -> None:
@@ -275,12 +287,18 @@ def _add_install_parser(
         description="Install skills declared in a Ritebook requirements file.",
     )
     _set_command_default(parser, INSTALL_COMMAND)
-    parser.add_argument(
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
         "--file",
         default="ritebook.toml",
         dest="requirements_file",
         metavar="PATH",
         help="Requirements file to read (default: ritebook.toml).",
+    )
+    scope.add_argument(
+        "--user",
+        action="store_true",
+        help="Sync personal skills from ~/.config/ritebook.toml.",
     )
     parser.add_argument(
         "--skip-index-refresh",
@@ -300,7 +318,7 @@ def _add_install_parser(
     parser.add_argument(
         "--lockfile",
         metavar="PATH",
-        help="Override the generated ritebook.lock path.",
+        help="Override the generated ritebook.lock path for project sync.",
     )
 
 

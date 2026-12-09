@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, cast
 
+from ritebook.adapters.outbound.filesystem.user_requirements import requirements_target_root, user_requirements_path
 from ritebook.features.skill_contribution.application.dtos import (
     ContributionLockfileEntry,
     ContributionSelection,
@@ -87,6 +88,11 @@ class JsonContributionLockfileReader(ContributionSelectionPort):
         payload, digest = _read_payload(lockfile)
         entries = _parse_entries(payload)
         manifest = _manifest_path(lockfile, payload["requirements_file"], requirements_file)
+        user_manifest = user_requirements_path()
+        if (manifest == user_manifest) != (lockfile == user_manifest.with_name("ritebook.lock")):
+            msg = "user requirements and ~/.config/ritebook.lock must be selected together"
+            raise ContributionLockfileReadError(msg)
+        target_root = requirements_target_root(manifest)
         selected: list[ContributionLockfileEntry] = []
         targets: set[str] = set()
         catalog_paths: list[PurePosixPath] = []
@@ -100,7 +106,7 @@ class JsonContributionLockfileReader(ContributionSelectionPort):
             targets.add(entry.target_id)
             if parsed.desired and parsed.status in PUBLISHABLE_STATUSES:
                 eligible_by_name.setdefault(entry.requirement, []).append(
-                    replace(entry, target=str(manifest.parent / target))
+                    replace(entry, target=str(target_root / target))
                 )
         for reference in references:
             eligible = eligible_by_name.get(reference.requirement, [])

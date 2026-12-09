@@ -3,14 +3,15 @@
 ## Status
 
 - State: Active
-- Revision: 3.7
+- Revision: 3.8
 - Acceptance basis: Existing lockfile-only sync and transactional direct-install
   contracts; maintainer-confirmed checkout-driven sync, landed-contribution
   reconciliation, and installation audit decisions on refresh side effects,
-  content, target resolution, and lockfile failure reporting.
+  content, target resolution, and lockfile failure reporting; maintainer request
+  for personal skill configuration and sync.
 - Accepted by / on: Ritebook maintainer / 2026-12-08 (checkout-driven sync)
-  and 2026-12-09 (landed contributions and installation audit); original contract
-  acceptance not recorded.
+  and 2026-12-09 (landed contributions, installation audit, and personal sync);
+  original contract acceptance not recorded.
 - Owner: Ritebook maintainers
 - Last reviewed: 2026-12-09
 - Implementation state: Implemented
@@ -58,7 +59,7 @@ run that rejects the target layout.
 
 ## Scope
 
-- In scope: exact direct install, declaration-scoped repository sync, declared
+- In scope: exact direct install, declaration-scoped project and personal sync, declared
   source setup, catalog refresh control, generated lock and ownership state,
   content identity, default local-edit and unmanaged-target preservation,
   explicit force replacement, direct-install locking and recovery, sync partial
@@ -73,7 +74,8 @@ run that rejects the target layout.
   for symlinks, special files, dangerous paths, unsafe ancestry, or invalid
   provenance. Automatic whole-sync rollback, next-run journal recovery, sync
   concurrency coordination, changes to direct-install state, and changes to
-  index-registry locking are outside the sync contract.
+  index-registry locking are outside the sync contract. Personal sync does not
+  schedule background work or configure agent clients.
 
 ## Requirements
 
@@ -119,8 +121,9 @@ run that rejects the target layout.
 - Every `[[skills]]` entry defines `name` and exactly one of `target` or
   `target_path`.
 - Sync target paths must be portable relative paths. They resolve relative to the
-  requirements-file directory; absolute, root-like, home, current-directory, and
-  escaping paths are invalid.
+  requirements-file directory unless R13 selects the personal manifest.
+  Absolute, root-like, home-prefixed, current-directory, and escaping paths are
+  invalid in both scopes.
 - Exact selectors resolve one indexed skill. A single-segment selector that is
   not an exact skill may expand one first-level collection to its immediate
   indexed children in deterministic path order.
@@ -129,7 +132,7 @@ run that rejects the target layout.
 - Every resolved target receives a deterministic `target_id` computed from its
   normalized portable target path. The identifier does not contain a
   machine-specific canonical path.
-- Reject duplicate requirements and equal, equivalent, or parent-child target
+- Reject duplicate requirements (subject to R13) and equal, equivalent, or parent-child target
   conflicts provable from the declarations before contacting a source. If
   detecting a conflict requires catalog resolution, check the fully resolved
   targets under R3 before registering or advancing any selected catalog binding,
@@ -202,10 +205,10 @@ target = "agents"
 
 ### R5 — Lockfile authority and direct-install ownership
 
-- Repository sync reads its installation baseline only from the selected strict
-  schema-v3 `ritebook.lock`, including an explicit `--lockfile` override. It
-  resolves portable targets relative to the requirements-file directory and
-  derives canonical machine paths in memory.
+- Sync reads its installation baseline only from the selected strict
+  schema-v3 `ritebook.lock`, including an explicit project `--lockfile`
+  override. It uses the target root defined by R2 and R13 and derives canonical
+  machine paths in memory.
 - An index supplies verified candidate content and provenance, but establishes no
   prior installation ownership or authority to replace existing files, even when
   they match the current candidate.
@@ -334,7 +337,7 @@ targets and the lockfile. Direct install retains R7's transaction guarantees.
 
 ### R8 — Truthful schema-v3 lock state
 
-`ritebook.lock` is portable, deterministic repository-shared state. The closed
+`ritebook.lock` is portable, deterministic state, shared only for project sync. The closed
 root object contains `schema_version` (`3`), `requirements_file`, `state`
 (`complete` or `partial`), and the `skills` and `issues` arrays. Both readers
 reject missing required or unknown fields.
@@ -352,7 +355,7 @@ Each skill entry has these fields:
 | Fields | Meaning |
 | --- | --- |
 | `requirement`, `index_name`, `skill_name` | The resolved exact qualified reference, its local index alias (not the published name), and the resolved skill name. The selector follows the [shared catalog identity and path rules](shared-catalog-contract-spec.md#r1--shared-terminology-and-identity). |
-| `target`, `target_id` | The safe portable target path, relative to the requirements-file directory, and its SHA-256 identity from R2. |
+| `target`, `target_id` | The safe portable path relative to the target root (R2, R13) and its SHA-256 identity from R2. |
 | `source`, `source_type` | Safe portable Git URL and type `git_url`; machine-local repository sources are not supported. |
 | `source_revision`, `source_branch`, `index_digest` | The verified full Git commit, canonical retrieval branch, and exact-byte index digest in [Shared Catalog Contract R6](shared-catalog-contract-spec.md#r6--source-provenance-contract). |
 | `index_schema_version` | The publisher index schema version used to install the skill. |
@@ -430,7 +433,8 @@ An issue entry contains `code`, `target`, and `detail`, with an optional
 - Partial output reports those counts plus one terminal-safe diagnostic per issue.
 - A local-change skip explains that `--force` overwrites the selected skill and
   that `skills contribute <qualified-reference>` can prepare an upstream change
-  when a valid lockfile baseline exists. Where the manifest cannot be determined
+  when the lockfile contains one eligible match; explain the ambiguity instead
+  when it contains multiple destinations for the reference. Where the manifest cannot be determined
   unambiguously, include the required `--file` argument in the suggested command
   under [Skill Contribution R2](skill-contribution-spec.md#r2--cli-shape).
   The contribution workflow prepares a local commit and manual push/review
@@ -525,6 +529,32 @@ installation-owned application boundary:
   they do not reintroduce a sync ledger, journal, or `.ritebook/` bookkeeping
   prohibited under R5 and R11.
 
+### R13 — Personal skill configuration and sync
+
+- `skills init --user` creates `~/.config/ritebook.toml` with an empty skill
+  list and target nicknames for Claude Code (`.claude/skills`), Copilot
+  (`.copilot/skills`), and Codex (`.agents/skills`). Do not overwrite an
+  existing entry, follow symlinks, choose catalog sources, or install skills.
+- `skills sync --user` selects that manifest instead of the current
+  directory's manifest; it cannot be combined with `--file`. Selecting the
+  canonical personal manifest directly with `--file` uses the same scope.
+  Project sync does not fall back to personal settings. Reject aliases to the
+  personal manifest rather than elevating a project selection to user scope.
+- The personal manifest uses the same target syntax and catalog selection rules
+  as project sync, but resolves targets relative to the home directory. A
+  selector may be declared for distinct destinations. Keep R2's conflict
+  checks, reject targets overlapping the personal manifest or lockfile, and
+  retain the normal ownership, path safety, and force behavior.
+- Personal sync uses only `~/.config/ritebook.lock` for ownership. Reject
+  `--lockfile` overrides in personal scope, and reject project lockfile paths
+  that would overwrite either personal configuration file. Require regular
+  personal files and no symlinks in their paths. Do not mix project and personal
+  lock baselines or change the schema-v3 fields.
+
+The fixed manifest location makes the target root unambiguous without granting
+project manifests access to home-relative targets. Separate lockfiles let
+personal and project sync update independently.
+
 ## Constraints and Execution Boundaries
 
 - Domain and application code remain independent of JSON, TOML, Git commands,
@@ -565,6 +595,7 @@ installation-owned application boundary:
 | AC18 | R2, R3, R12 | Sync a requirements file with no project declarations, using a global registry override, with and without `--skip-index-refresh`. | Global registration remains the source of undeclared aliases. Normal sync refreshes it; skip-refresh uses its verified binding without advancing it. Direct install and global listings are unchanged. | CLI and application regression checks. |
 | AC19 | R4, R8, R10 | Reconcile selected landed entries alongside another edited skill and an unrelated issue, then reconcile the last outstanding issue. Separately, change a selected tree or the lockfile before replacement, and inject persistence failures before and after replacement. | On success one atomic update advances only verified selected entries, sets them to `materialized`, and clears only their local-change issues. All installed files and unrelated records stay unchanged. State stays partial until all declarations are materialized and no issues remain. A detected mismatch or pre-replacement failure leaves the existing bytes intact; a post-replacement failure reports possible visibility without confirmed durability or a rollback claim. | Installation-port integration, deterministic lockfile, and separate pre- and post-replacement fault injection. |
 | AC20 | R1, R3, R4 | Direct-install and sync a skill from a verified commit with tracked files affected by `export-ignore` and `export-subst`, including an executable file. | Both workflows preserve the complete tracked tree, exact committed file bytes, and executable bits; the recorded installed digest matches that tree. | Local-Git snapshot and installed-wheel tests. |
+| AC21 | R2, R5, R6, R9, R13 | In an isolated home, initialize twice; sync one skill to multiple clients from different working directories, advance Git upstream, edit one copy locally, then sync again and run project sync separately. Try escaping or reserved paths, and symlinked configuration. | Init preserves existing data; sync installs and updates only the appropriate scope, keeps local edits, renders portable lock state, and rejects unsafe paths without overwriting user configuration. | Source-CLI and installed-wheel tests with temporary homes and local Git. |
 
 ## Assumptions
 
@@ -577,11 +608,10 @@ None.
 
 ## Revision and Handoff Notes
 
-Revision `3.7` supersedes `3.6`. It separates sync candidate refresh from binding
-activation, makes exact tracked-tree materialization explicit, and clarifies
-manifest resolution and pre- and post-replacement lockfile failures without
-changing schema v3. R8 owns the lockfile fields, R10 owns the lockfile update, and
-the contribution spec owns manifest selection and reconciliation triggers.
+Revision `3.8` adds R13 personal configuration and sync. It uses the existing
+schema-v3 fields and registry workflow. R8 owns the lockfile fields, R10 owns
+the lockfile update, and the contribution spec owns manifest selection and
+reconciliation triggers.
 
 When implementing, verify direct-install recovery and sync interruption
 separately. Coordinate the sync candidate boundary with the registry and verify
@@ -618,3 +648,4 @@ builds, and Docker E2E. Report unavailable checks as unverified.
 | AC15–AC18 | [Sync catalog integration tests](../../tests/integration/test_sync_catalogs.py) and the [installed-wheel sync workflow](../../tests/e2e/test_sync_catalog_workflow.py) exercise declaration-only and expanded conflicts, nonportable targets, project scope, and skip-refresh with real Git fixtures. |
 | AC19 | [Landed lockfile integration tests](../../tests/integration/features/skill_installation/test_landed_reconciliation.py) cover targeted updates, preserved unrelated state, concurrent changes, and failures before and after replacement. |
 | AC20 | [Installed-wheel provenance tests](../../tests/e2e/test_installation_provenance_workflow.py) verify that direct install and sync preserve tracked bytes and executable modes despite Git export attributes. |
+| AC21 | [Personal sync integration tests](../../tests/integration/test_user_skill_sync.py) cover initialization, scope and path isolation, multi-client installation and updates, and preserved edits. The [installed-wheel test](../../tests/e2e/test_sync_catalog_workflow.py) covers a personal manifest with a declared catalog and sync from different working directories. |

@@ -1,0 +1,73 @@
+"""Resolve the selected sync scope and its generated-state location."""
+
+import os
+import stat
+from pathlib import Path, PurePosixPath
+
+from ritebook.adapters.outbound.filesystem.user_requirements import requirements_target_root, user_requirements_path
+from ritebook.features.skill_installation.application.dtos import SyncPaths, require_portable_manifest_reference
+from ritebook.features.skill_installation.application.errors import RequirementsReadError
+
+
+def resolve_sync_paths(requirements_file: str, lockfile_path: str | None) -> SyncPaths:
+    """Reserve user paths and keep project lockfile overrides independent."""
+    user_manifest = user_requirements_path()
+    user_lockfile = user_manifest.with_name("ritebook.lock")
+    requested = Path(requirements_file).expanduser().absolute()
+    user_scope = requested == user_manifest
+    if user_scope:
+        if lockfile_path is not None:
+            msg = "user configuration uses ~/.config/ritebook.lock; --lockfile is for project sync"
+            raise RequirementsReadError(msg)
+        _validate_user_files(user_manifest, user_lockfile)
+        requirements = user_manifest
+        lockfile = user_lockfile
+    else:
+        requirements = requested.resolve(strict=False)
+        if any(_same_spelling(path, user_manifest) for path in (requested, requirements)):
+            msg = "select user requirements directly with skills sync --user, not through an alias"
+            raise RequirementsReadError(msg)
+        selected = (
+            Path(lockfile_path).expanduser() if lockfile_path is not None else requirements.with_name("ritebook.lock")
+        )
+        lockfile = selected.resolve(strict=False)
+        if any(
+            _same_spelling(candidate, reserved)
+            for candidate in (selected.absolute(), lockfile)
+            for reserved in (user_manifest, user_lockfile)
+        ):
+            msg = "project lockfile must not overwrite user configuration"
+            raise RequirementsReadError(msg)
+    reference = PurePosixPath(os.path.relpath(requirements, lockfile.parent)).as_posix()
+    return SyncPaths(
+        lockfile_path=str(lockfile),
+        requirements_file=str(requirements),
+        target_root=str(requirements_target_root(requirements)),
+        requirements_reference=require_portable_manifest_reference(reference),
+        user_scope=user_scope,
+    )
+
+
+def _validate_user_files(manifest: Path, lockfile: Path) -> None:
+    if any(parent.is_symlink() for parent in manifest.parents):
+        msg = "user configuration directory must not use symbolic links"
+        raise RequirementsReadError(msg)
+    for path in (manifest, lockfile):
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError as err:
+            if path == lockfile:
+                continue
+            msg = "user requirements file is missing; run ritebook skills init --user"
+            raise RequirementsReadError(msg) from err
+        except OSError as err:
+            msg = f"user configuration cannot be accessed: {path.name}"
+            raise RequirementsReadError(msg) from err
+        if not stat.S_ISREG(mode):
+            msg = f"user configuration must use regular files without symlinks: {path.name}"
+            raise RequirementsReadError(msg)
+
+
+def _same_spelling(path: Path, other: Path) -> bool:
+    # Reserve case variants too, for case-insensitive filesystems.
+    return str(path).casefold() == str(other).casefold()

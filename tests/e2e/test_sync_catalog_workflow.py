@@ -69,3 +69,36 @@ target_path = "installed"
     listing = run_cli(["indexes", "list", "--registry-path", str(registry_path)], cwd=consumer)
     listing.assert_success()
     assert listing.stdout == "No indexes registered\n"
+
+
+def test_personal_sync_uses_its_manifest_and_lockfile_from_another_directory(
+    tmp_path: Path,
+    run_cli: CliRunner,
+    git_repository: GitRepositoryFactory,
+    write_valid_skill: SkillWriter,
+) -> None:
+    source = git_repository(tmp_path / "source")
+    skill = write_valid_skill("example", "Helps with an example.")
+    shutil.copytree(skill.parent.parent, source.path / "skills")
+    run_cli(["indexes", "publish", "--name", "publisher", "--skills-root", "skills"], cwd=source.path).assert_success()
+    source.commit_all("Publish example")
+
+    run_cli(["skills", "init", "--user"], cwd=source.path).assert_success()
+    home = tmp_path / "home"
+    manifest = home / ".config/ritebook.toml"
+    manifest.write_text(
+        f'skills = [{{ name = "local/example", target = "codex" }}]\n'
+        f'[targets]\ncodex = ".agents/skills"\n[indexes.local]\nsource = "{source.path.as_uri()}"\n',
+        encoding="utf-8",
+    )
+    first = run_cli(["skills", "sync", "--user"], cwd=tmp_path)
+    first.assert_success()
+    assert "installed 1" in first.stdout
+    assert (home / ".agents/skills/example/SKILL.md").read_bytes() == skill.read_bytes()
+    assert not (tmp_path / "ritebook.lock").exists()
+    lockfile = home / ".config/ritebook.lock"
+    before = lockfile.read_bytes()
+    rerun = run_cli(["skills", "sync", "--user"], cwd=source.path)
+    rerun.assert_success()
+    assert "unchanged 1" in rerun.stdout
+    assert lockfile.read_bytes() == before

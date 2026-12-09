@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, TextIO
 
 from ritebook.adapters.inbound.cli.parser import (
     ADD_INDEX_COMMAND,
+    INIT_USER_COMMAND,
     INSTALL_COMMAND,
     INSTALL_SKILL_COMMAND,
     LINT_SKILLS_COMMAND,
@@ -29,6 +30,7 @@ from ritebook.features.skill_contribution.adapters.inbound.cli import (
     run_publish_skill_change,
 )
 from ritebook.features.skill_installation.adapters.inbound.cli import (
+    run_init_user,
     run_install,
     run_install_skill,
 )
@@ -186,6 +188,9 @@ def _dispatch(  # noqa: C901, PLR0911, PLR0913
             stdout=stdout,
             stderr=stderr,
         )
+
+    if args.command == INIT_USER_COMMAND:
+        return run_init_user(stdout=stdout, stderr=stderr)
 
     if args.command == PUBLISH_SKILL_CHANGE_COMMAND:
         if publish_skill_change is None:

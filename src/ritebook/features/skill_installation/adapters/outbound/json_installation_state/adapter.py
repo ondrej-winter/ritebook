@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, cast
 
+from ritebook.adapters.outbound.filesystem.user_requirements import requirements_target_root
+from ritebook.features.skill_installation.adapters.outbound.json_installation_state.sync_paths import resolve_sync_paths
 from ritebook.features.skill_installation.application.dtos import (
     GeneratedStateFile,
     InstallationOperationPaths,
@@ -104,18 +105,7 @@ class JsonInstallationStateAdapter:
         lockfile_path: str | None,
     ) -> SyncPaths:
         """Resolve the selected lockfile without project bookkeeping paths."""
-        requirements = Path(requirements_file).expanduser().resolve(strict=False)
-        lockfile = _resolved_path(
-            lockfile_path,
-            default=requirements.parent / "ritebook.lock",
-        )
-        reference = PurePosixPath(os.path.relpath(requirements, lockfile.parent)).as_posix()
-        return SyncPaths(
-            lockfile_path=str(lockfile),
-            requirements_file=str(requirements),
-            target_root=str(requirements.parent),
-            requirements_reference=require_portable_manifest_reference(reference),
-        )
+        return resolve_sync_paths(requirements_file, lockfile_path)
 
     def read_ownership(self, ownership_path: str) -> InstallationStateSnapshot:
         """Read and strictly validate schema-v3 ownership state."""
@@ -193,7 +183,7 @@ class JsonInstallationStateAdapter:
         if not isinstance(skills, list):
             msg = f"ritebook.lock schema-v3 root is malformed: {path}"
             raise InstallationPersistenceError(msg)
-        root = Path(requirements_file).expanduser().resolve(strict=False).parent
+        root = requirements_target_root(Path(requirements_file).expanduser().resolve(strict=False))
         parsed_entries = tuple(
             _lock_owned_from_json(entry, position=position, path=path, root=root)
             for position, entry in enumerate(skills)

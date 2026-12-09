@@ -3,13 +3,14 @@
 ## Status
 
 - State: Active
-- Revision: 2.9
+- Revision: 2.10
 - Acceptance basis: Existing local Git contribution contract and the confirmed
   contribution audit decisions on selection, branch targeting, review conflicts,
   and closing already-landed edits; installation audit decisions on manifest
-  selection and lockfile failure reporting.
+  selection and lockfile failure reporting, and the maintainer request for
+  personal skill sync.
 - Accepted by / on: Ritebook maintainer / 2026-12-09 (contribution and installation
-  audits).
+  audits and personal skill sync).
 - Owner: Ritebook maintainers
 - Last reviewed: 2026-12-09
 - Implementation state: Implemented
@@ -17,7 +18,7 @@
 
 ## Objective and Context
 
-Developers choose which edits to repo-local installed skills belong in one review.
+Developers choose which edits to installed skills belong in one review.
 `skills contribute` prepares one local branch and commit for those edits in an
 isolated checkout. Separate invocations can prepare independent contributions
 without disturbing work already in review. If an edit has already landed on
@@ -36,9 +37,9 @@ An exact match on the recorded branch is evidence that the local edit no longer
 needs review. Updating the selected lockfile baseline closes that edit without
 reinstalling the skill or running sync for unrelated declarations.
 
-The lockfile identifies the contribution baseline; the manifest's directory
-anchors the installed targets. An explicit manifest path resolves ambiguous
-layouts without guessing which checkout holds the edits or changing the schema.
+The lockfile identifies the contribution baseline; the manifest selects the
+target root. An explicit manifest path resolves ambiguous layouts without
+guessing which checkout holds the edits or changing the schema.
 
 ### Current-state evidence
 
@@ -185,7 +186,8 @@ For each supplied reference, select exactly one `skills` entry whose
 issue-only or undesired entries, expand a collection, or fall back to
 `skill_name` or `skill_path`. Distinct qualified paths may have the same skill
 name. Reject duplicate references and selections that map to duplicate or
-overlapping source skill directories.
+overlapping source skill directories. If a personal reference has multiple
+eligible installed copies, reject rather than choosing a destination.
 
 All selected entries must share the same verified Git source, fetch branch,
 installation commit, and committed index. Reject incompatible groups with
@@ -202,8 +204,11 @@ guidance before inspecting any installed tree. The requirements file locates
 the target root; it does not replace the lockfile as the source of selection or
 provenance.
 
-Resolve the installed target relative to the selected requirements-file directory
-under [Skill Installation R2](skill-installation-spec.md#r2--requirements-and-portable-target-identity).
+Resolve the installed target from the root selected under
+[Skill Installation R2](skill-installation-spec.md#r2--requirements-and-portable-target-identity):
+the project manifest directory, or home for the
+[personal manifest](skill-installation-spec.md#r13--personal-skill-configuration-and-sync).
+The personal manifest and `~/.config/ritebook.lock` must be selected together.
 Verify that `target_id` matches the portable target, including when `--lockfile`
 is used. Do not resolve the target directly from the invocation directory or the
 lockfile directory. Apply the catalog depth and segment rules only to the
@@ -261,6 +266,7 @@ register the index from a Git URL and reinstall to regenerate `ritebook.lock`.
 | AC5 | R1, R5 | Prepare a group with valid local edits and an already-upstream skill; then inject validation, index-writing, or commit failures. | One normal commit on a `ritebook/` branch contains only the reviewable edits and regenerated index. One validation snapshot supplies the index without a second discovery or parse. Failed preparation produces no commit or lockfile update. No case pushes. | Validation, publisher-boundary, and local Git tests. |
 | AC6 | R2, R6 | Contribute using the standard layout without path flags. Then sync with the manifest and lockfile in separate locations and contribute from a third directory, first with only the ambiguous `--lockfile`, then with `--file` too. Include decoy targets in the invocation and lockfile directories. Also try a mismatched target ID, legacy or malformed state, and issue-only, undesired, or machine-local sources. | The standard case needs no flags. Ambiguity produces `--file` guidance before inspecting an installed tree. With the manifest supplied, only the correct requirements-relative target and its exact qualified entry are used; decoys are ignored. Unsafe or unsupported inputs fail without exposing raw state or local source paths. Selector depth is applied only to the catalog selector. | Lockfile-reader, local filesystem, and installed-wheel CLI tests. |
 | AC8 | R4, R7 | Select an edited tree that exactly matches the verified upstream skill. Repeat with a mixed group, a mode-only difference, and lockfile failures before and after replacement once a review commit exists. | The exact match updates only the selected entry as required by [Skill Installation AC19](skill-installation-spec.md#acceptance-checks), leaves installed files untouched, and creates no review branch or commit by itself. In a mixed group, only edits still needing review appear in the commit. A mode-only difference is not a match. Both failures retain and identify the review commit and checkout, exit nonzero, and distinguish unchanged prior bytes from possible replacement with unconfirmed durability. | Local Git, lockfile fault-injection, and installed-wheel CLI tests. |
+| AC9 | R2, R6 | Edit a personal skill and contribute using the personal lockfile from another working directory. Repeat for a reference with multiple eligible copies or a mismatched manifest. | The unique match prepares an edit from home. Ambiguous selections and mismatched scope fail before review work. | Local-Git CLI integration. |
 
 ## Assumptions
 
@@ -272,10 +278,9 @@ None.
 
 ## Revision and Handoff Notes
 
-Revision `2.9` supersedes `2.8`. R2 and R6 add an explicit manifest fallback for
-ambiguous lockfile locations, and R7 adopts the installation-owned distinction
-between pre- and post-replacement failure. The existing operating guide remains
-in the [README](../../README.md#contributing-installed-skill-changes-upstream).
+Revision `2.10` applies R6's exact-match selection to personal skill sync and
+resolves installed paths using the same scope as installation. The operating guide
+is in the [README](../../README.md#contributing-installed-skill-changes-upstream).
 
 Verify review diffs, isolated workspaces, and lockfile failure recovery with
 temporary Git sources, without external pushes or PR creation.
@@ -295,6 +300,7 @@ selection, Git review preparation, and the publisher and installation bridges.
 | AC2 | [CLI adapter tests](../../tests/unit/adapters/inbound/cli/test_adapter.py) and [installed-wheel workflows](../../tests/e2e/test_skill_contribution_workflow.py) exercise single and grouped outcomes. |
 | AC6 | [Schema-v3 selection tests](../../tests/integration/features/skill_contribution/adapters/outbound/test_json_lockfile_reader.py) cover exact references, manifest resolution, and portable target identity. |
 | AC8 | [Installed-wheel workflows](../../tests/e2e/test_skill_contribution_workflow.py) exercise mixed review and landed results; [contribution orchestration tests](../../tests/unit/features/skill_contribution/) and [lockfile write tests](../../tests/integration/features/skill_installation/test_landed_reconciliation.py) cover persistence failure and retained review results. |
+| AC9 | [Personal sync integration tests](../../tests/integration/test_user_skill_sync.py) exercise home-relative contribution selection. |
 
 #### Commands and validation
 

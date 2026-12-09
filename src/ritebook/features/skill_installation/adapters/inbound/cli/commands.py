@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import shlex
+from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
+from ritebook.adapters.outbound.filesystem.user_requirements import user_requirements_path
 from ritebook.features.skill_installation.application.dtos import (
     InstallFromRequirementsCommand,
     InstallSkillCommand,
@@ -62,14 +64,14 @@ def run_install(
     """Run install against the injected requirements-install application port."""
     try:
         command = InstallFromRequirementsCommand(
-            requirements_file=args.requirements_file,
+            requirements_file=str(user_requirements_path()) if args.user else args.requirements_file,
             force=args.force,
             registry_path=args.registry_path,
             lockfile_path=args.lockfile,
             skip_refresh=args.skip_index_refresh,
         )
         result = install_from_requirements.execute(command)
-    except (SkillInstallationError, ValueError) as err:
+    except (SkillInstallationError, ValueError, RuntimeError) as err:
         message = _error_message(err)
         if isinstance(err, (InstallationPersistenceError, UnsafeInstallPathError)):
             message += (
@@ -86,10 +88,12 @@ def run_install(
         f"unchanged {result.unchanged_count}",
         file=stdout,
     )
+    match_counts = Counter(entry.requirement for entry in result.ownership_entries)
     for issue in result.issues:
         code = escape_terminal_control_characters(issue.code)
         target = escape_terminal_control_characters(issue.target)
-        detail = escape_terminal_control_characters(_issue_detail(issue, command))
+        ambiguous = issue.requirement is not None and match_counts[issue.requirement] > 1
+        detail = escape_terminal_control_characters(_issue_detail(issue, command, ambiguous=ambiguous))
         print(
             f"ritebook: issue: {code}: {target}: {detail}",
             file=stderr,
@@ -97,7 +101,12 @@ def run_install(
     return 1 if result.issues else 0
 
 
-def _issue_detail(issue: ReconciliationIssue, command: InstallFromRequirementsCommand) -> str:
+def _issue_detail(
+    issue: ReconciliationIssue,
+    command: InstallFromRequirementsCommand,
+    *,
+    ambiguous: bool,
+) -> str:
     detail = issue.detail
     if issue.code not in {"local-changes", "unmanaged-target"}:
         return detail
@@ -106,6 +115,8 @@ def _issue_detail(issue: ReconciliationIssue, command: InstallFromRequirementsCo
         "Review every current declaration before rerunning sync with --force."
     )
     if issue.code == "local-changes" and issue.requirement is not None:
+        if ambiguous:
+            return detail + " This skill has multiple destinations; contribution requires one installed match."
         requirements = Path(command.requirements_file).expanduser().resolve(strict=False)
         root = requirements.parent
         lockfile = (

@@ -51,6 +51,7 @@ if TYPE_CHECKING:
         SkillRequirements,
         StagedSkillTree,
         SyncCatalog,
+        SyncPaths,
     )
     from ritebook.features.skill_installation.application.ports import (
         CommittedSkillValidatorPort,
@@ -102,7 +103,7 @@ class _ReconciliationOutcome:
 
 
 class InstallFromRequirements(InstallFromRequirementsPort):
-    """Refresh and install only declared repository skill targets."""
+    """Refresh and install only declared skill targets."""
 
     def __init__(  # noqa: PLR0913
         self,
@@ -129,14 +130,12 @@ class InstallFromRequirements(InstallFromRequirementsPort):
         command: InstallFromRequirementsCommand,
     ) -> InstallFromRequirementsResult:
         """Refresh indexes and process targets declared by the requirements file."""
-        requirements = self._requirements_reader.read_requirements(
-            command.requirements_file,
-        )
-        resolved = _preflight_requirements(requirements, command.requirements_file)
         paths = self._state.sync_paths(
             requirements_file=command.requirements_file,
             lockfile_path=command.lockfile_path,
         )
+        requirements = self._requirements_reader.read_requirements(paths.requirements_file)
+        resolved = _preflight_requirements(requirements, paths)
 
         staged_trees: list[StagedSkillTree] = []
         failure: BaseException | None = None
@@ -375,19 +374,24 @@ class InstallFromRequirements(InstallFromRequirementsPort):
 
 def _preflight_requirements(
     requirements: SkillRequirements,
-    requirements_file: str,
+    paths: SyncPaths,
 ) -> tuple[_ResolvedRequirement, ...]:
-    seen: set[str] = set()
+    seen: set[tuple[str, tuple[str, ...], bool]] = set()
     resolved: list[_ResolvedRequirement] = []
     predictable: list[str] = []
     bases: list[str] = []
     try:
         for requirement in requirements.skills:
-            if requirement.name in seen:
-                raise DuplicateSkillRequirementError(requirement.name)
-            seen.add(requirement.name)
             reference = SkillReference.parse(requirement.name)
-            item = _resolve_requirement(reference, requirement, requirements.targets, requirements_file)
+            item = _resolve_requirement(reference, requirement, requirements.targets, paths.requirements_file)
+            identity = (
+                requirement.name,
+                _target_parts(item.target_base) if paths.user_scope else (),
+                paths.user_scope and item.uses_target_path,
+            )
+            if identity in seen:
+                raise DuplicateSkillRequirementError(requirement.name)
+            seen.add(identity)
             resolved.append(item)
             if item.uses_target_path or "/" in reference.skill_path:
                 predictable.append(_portable_target(item, reference))
@@ -397,11 +401,27 @@ def _preflight_requirements(
                 bases.append(item.target_base)
     except ValueError as err:
         raise InvalidSkillReferenceError(str(err)) from err
+    if paths.user_scope:
+        _reject_user_state_overlap(paths, predictable, bases)
     _reject_conflicting_targets(tuple(predictable))
     for path in predictable:
         if any(_is_prefix(_target_parts(path), _target_parts(base)) for base in bases):
             raise DuplicateInstallTargetError(path)
     return tuple(resolved)
+
+
+def _reject_user_state_overlap(paths: SyncPaths, predictable: list[str], bases: list[str]) -> None:
+    for state_file in (paths.requirements_file, paths.lockfile_path):
+        state_parts = _target_parts(state_file)
+        for target in predictable:
+            target_parts = _target_parts(str(PurePath(paths.target_root, target)))
+            if _is_prefix(target_parts, state_parts) or _is_prefix(state_parts, target_parts):
+                msg = f"target {target} overlaps user configuration"
+                raise InvalidSkillReferenceError(msg)
+        for base in bases:
+            if _is_prefix(state_parts, _target_parts(str(PurePath(paths.target_root, base)))):
+                msg = f"target base {base} overlaps user configuration"
+                raise InvalidSkillReferenceError(msg)
 
 
 def _resolve_requirement(

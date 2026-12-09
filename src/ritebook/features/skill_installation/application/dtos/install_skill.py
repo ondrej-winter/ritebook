@@ -335,6 +335,7 @@ class SyncPaths:
     requirements_file: str
     target_root: str
     requirements_reference: str
+    user_scope: bool = False
 
     def __post_init__(self) -> None:
         """Require a nonempty selected lockfile path."""

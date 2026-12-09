@@ -934,7 +934,7 @@ def test_command_group_help_describes_available_workflows() -> None:
 
     assert exit_code == 0
     assert "Validate, browse, install, synchronize, and contribute skills." in (stdout.getvalue())
-    assert "{lint,list,install,sync,contribute}" in stdout.getvalue()
+    assert "{lint,list,install,init,sync,contribute}" in stdout.getvalue()
 
 
 def test_removed_canonical_option_aliases_are_rejected() -> None:

@@ -1052,7 +1052,7 @@ wheels = [
 
 [[package]]
 name = "ritebook"
-version = "0.1.67"
+version = "0.1.68"
 source = { editable = "." }
 dependencies = [
     { name = "pyyaml" },

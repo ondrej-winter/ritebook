@@ -206,7 +206,7 @@ def _write_lockfile(
     *,
     before_replace: Callable[[], None] | None = None,
 ) -> None:
-    temporary_name = f".{path.name}.{secrets.token_hex(16)}.tmp"
+    temporary_name = f".ritebook-lock-{secrets.token_hex(16)}.tmp"
     temporary = path.with_name(temporary_name)
     # Create relative to the verified directory so an ancestor swap cannot redirect I/O.
     descriptor = os.open(

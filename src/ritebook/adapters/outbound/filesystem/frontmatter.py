@@ -101,7 +101,7 @@ def parse_yaml_frontmatter(skill_file: Path) -> object | FrontmatterParseError:
         return FrontmatterParseError(
             "frontmatter must not contain duplicate mapping keys.",
         )
-    except (yaml.YAMLError, ValueError, LookupError, AttributeError, RecursionError):
+    except (yaml.YAMLError, ValueError, LookupError, AttributeError, OverflowError, RecursionError):
         # SafeLoader's explicit scalar constructors can raise built-in exceptions.
         return FrontmatterParseError("frontmatter must be valid YAML.")
     return frontmatter

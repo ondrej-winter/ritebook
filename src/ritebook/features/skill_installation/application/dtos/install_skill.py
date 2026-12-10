@@ -13,7 +13,7 @@ from ritebook.shared_kernel import (
     require_index_name,
     require_kebab_case_identifier,
 )
-from ritebook.shared_kernel.catalog_paths import validate_catalog_path
+from ritebook.shared_kernel.catalog_paths import CatalogPathValidationError, validate_catalog_path
 from ritebook.shared_kernel.portable_paths import validate_portable_relative_posix_path
 from ritebook.shared_kernel.text_safety import require_portable_text
 
@@ -187,7 +187,7 @@ class RegisteredSkillIndex:
         )
         _require_non_empty(self.cached_index_path, field_name="Cached index path")
         if self.index_schema_version != SCHEMA_VERSION:
-            msg = f"unsupported index schema_version: {self.index_schema_version}"
+            msg = f"unsupported index schema_version; expected {SCHEMA_VERSION}"
             raise ValueError(msg)
 
 
@@ -416,7 +416,7 @@ class OwnedInstallation:
         if self.target_ref is not None:
             require_target_nickname(self.target_ref)
         if self.index_schema_version != SCHEMA_VERSION:
-            msg = f"unsupported index schema_version: {self.index_schema_version}"
+            msg = f"unsupported index schema_version; expected {SCHEMA_VERSION}"
             raise ValueError(msg)
 
 
@@ -496,6 +496,9 @@ def require_target_nickname(value: str) -> None:
 
 def require_lock_status(value: str, *, desired: bool) -> InstallationStatus:
     """Allow retained state only on historical entries that establish no ownership."""
+    if value not in InstallationStatus:
+        msg = "lockfile entry has an unsupported status"
+        raise ValueError(msg)
     status = InstallationStatus(value)
     if desired and status is InstallationStatus.RETAINED:
         msg = "desired lockfile entries must have materialized or local_changes status"
@@ -507,7 +510,10 @@ def require_lock_skill_identity(
     requirement: str, index_name: str, skill_name: str, skill_path: str, skill_file: str
 ) -> None:
     """Keep the qualified selector, source directory and header coherent across state readers."""
-    reference = SkillReference.parse(requirement)
+    try:
+        reference = SkillReference.parse(requirement)
+    except CatalogPathValidationError as err:
+        raise ValueError(err.summary) from err
     require_index_name(index_name, field_name="Local alias")
     require_kebab_case_identifier(skill_name, field_name="Skill name")
     directory = validate_portable_relative_posix_path(skill_path, field_name="Skill path")
@@ -519,7 +525,7 @@ def require_lock_skill_identity(
         or directory.parts[-len(selector) :] != selector
         or skill_file != f"{skill_path}/SKILL.md"
     ):
-        msg = f"inconsistent lockfile identity for {reference.requirement}"
+        msg = "inconsistent lockfile identity between requirement and skill metadata"
         raise ValueError(msg)
 
 

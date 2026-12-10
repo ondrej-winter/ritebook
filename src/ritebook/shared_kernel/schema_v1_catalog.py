@@ -79,7 +79,7 @@ def parse_schema_v1_catalog_bytes(content: bytes) -> SchemaV1Catalog:
         msg = "index schema_version must be an integer."
         raise SchemaV1CatalogError(msg)
     if schema_version != SCHEMA_V1:
-        msg = f"unsupported index schema_version: {schema_version}"
+        msg = f"unsupported index schema_version; expected {SCHEMA_V1}"
         raise SchemaV1CatalogError(msg)
 
     index = _require_object(root["index"], object_name="index")

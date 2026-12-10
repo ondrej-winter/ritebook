@@ -41,6 +41,24 @@ def test_publish_requires_git_working_tree_root(
     assert index.read_bytes() == b"prior index"
 
 
+def test_publish_reports_an_unavailable_working_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    workspace.rmdir()
+
+    assert _publish(".") != 0
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "root of a Git working tree" in captured.err
+    assert len(captured.err.splitlines()) == 1
+
+
 def test_publish_does_not_redirect_workspace_through_git_environment(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -62,9 +62,13 @@ def _publish_command(args: argparse.Namespace) -> PublishIndexCommand:
         msg = "--skills-root must not be empty. Use '.' for the working-tree root."
         raise ValueError(msg)
 
-    output_root = Path.cwd().resolve()
+    try:
+        output_root = Path.cwd().resolve()
+    except OSError as err:
+        msg = "Unable to read the current directory. Run indexes publish from the root of a Git working tree."
+        raise ValueError(msg) from err
     _require_worktree_root(output_root)
-    skills_root = Path(args.skills_root[0]).resolve()
+    skills_root = (output_root / args.skills_root[0]).resolve()
     try:
         published_root = skills_root.relative_to(output_root)
     except ValueError as err:

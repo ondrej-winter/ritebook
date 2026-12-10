@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from ritebook.adapters.outbound.filesystem import frontmatter as yaml_adapter
 from ritebook.features.skill_linter.adapters.outbound.filesystem import (
     FilesystemSkillHeaderDiscovery,
 )
@@ -238,6 +239,34 @@ def test_invalid_typed_yaml_is_reported_by_both_header_boundaries(tmp_path: Path
     )
     assert isinstance(explicit, SkillValidationIssue)
     assert explicit.message == "frontmatter must be valid YAML."
+
+
+def test_yaml_numeric_conversion_failure_is_reported_by_both_header_boundaries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alpha = tmp_path / "alpha" / "SKILL.md"
+    write_skill(alpha, frontmatter(name="alpha"))
+    write_skill(tmp_path / "zeta" / "SKILL.md", frontmatter(name="zeta"))
+    parse = yaml_adapter._parse_unique_yaml  # noqa: SLF001
+
+    def parse_with_conversion_failure(content: str) -> object:
+        if content.startswith("name: alpha\n"):
+            msg = "private parser detail"
+            raise OverflowError(msg)
+        return parse(content)
+
+    monkeypatch.setattr(yaml_adapter, "_parse_unique_yaml", parse_with_conversion_failure)
+    adapter = FilesystemSkillHeaderDiscovery()
+
+    discovery = adapter.discover_headers(str(tmp_path))
+    explicit = adapter.read_header(str(alpha), "alpha")
+
+    message = "frontmatter must be valid YAML."
+    assert discovery.discovered_skill_count == 2
+    assert [header.skill_file for header in discovery.headers] == ["zeta/SKILL.md"]
+    assert discovery.issues == (SkillValidationIssue("alpha/SKILL.md", message),)
+    assert explicit == SkillValidationIssue(str(alpha), message)
 
 
 @pytest.mark.parametrize("line_ending", [b"\n", b"\r\n"])

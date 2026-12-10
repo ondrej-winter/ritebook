@@ -41,6 +41,17 @@ def test_parse_schema_v1_catalog_bytes_does_not_echo_invalid_version_data(untrus
     assert "private-value" not in str(failure.value)
 
 
+def test_parse_schema_v1_catalog_bytes_does_not_echo_unsupported_version_value() -> None:
+    payload = _catalog_payload()
+    invalid_version = 9876543210123456789
+    payload["schema_version"] = invalid_version
+
+    with pytest.raises(SchemaV1CatalogError, match="unsupported index schema_version") as failure:
+        parse_schema_v1_catalog_bytes(json.dumps(payload).encode())
+
+    assert str(invalid_version) not in str(failure.value)
+
+
 def test_parse_schema_v1_catalog_bytes_does_not_echo_invalid_path_data() -> None:
     payload = _catalog_payload()
     payload["skills"] = [_skill("not a portable path: private-value")]

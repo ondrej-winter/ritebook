@@ -536,7 +536,7 @@ Error output should be clear and user-facing, for example:
 ```text
 ritebook: error: local alias platform-skills already exists; use --force to replace it
 ritebook: error: ritebook-index.json was not found at the repository root
-ritebook: error: unsupported index schema_version: 2
+ritebook: error: unsupported index schema_version; expected 1
 Failed to update 1 index(es): platform-skills
 ```
 

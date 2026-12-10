@@ -395,6 +395,27 @@ def test_direct_ownership_rejects_invalid_identity_before_use(tmp_path: Path, ch
     assert path.read_bytes() == original
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("workflow", "private-fixture-value"),
+        ("status", "private-fixture-value"),
+        ("index_schema_version", 9876543210123456789),
+        ("requirement", "platform-skills/private fixture value"),
+        ("requirement", "platform-skills/private-fixture-value"),
+    ],
+)
+def test_direct_ownership_does_not_echo_invalid_metadata(tmp_path: Path, field: str, value: str | int) -> None:
+    record = {**_direct_owned_json(), field: value}
+    path = tmp_path / "installations.json"
+    path.write_text(json.dumps({"schema_version": 3, "installations": [record]}), encoding="utf-8")
+
+    with pytest.raises(InstallationPersistenceError, match="invalid ownership entry") as failure:
+        JsonInstallationStateAdapter().read_ownership(str(path))
+
+    assert str(value).split("/")[-1] not in str(failure.value)
+
+
 def test_ownership_rejects_two_workflows_claiming_the_same_canonical_directory(tmp_path: Path) -> None:
     path = tmp_path / "installations.json"
     records = [_owned_json(), _direct_owned_json()]

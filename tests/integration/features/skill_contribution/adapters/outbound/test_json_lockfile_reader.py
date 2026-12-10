@@ -552,6 +552,35 @@ def test_json_lockfile_reader_rejects_invalid_manifest_reference_even_with_expli
         JsonContributionLockfileReader().select((reference,), str(lockfile), str(tmp_path / "ritebook.toml"))
 
 
+def test_json_lockfile_reader_rejects_explicit_manifest_at_wrong_relative_location(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    lockfile = write_lockfile(state, overrides={"requirements_file": "../config/ritebook.toml"})
+    wrong_manifest = state / "ritebook.toml"
+    reference = ContributionSkillReference.parse("platform-skills/code-review")
+    reader = JsonContributionLockfileReader()
+
+    with pytest.raises(ContributionLockfileReadError, match=r"does not match.*--file"):
+        reader.select((reference,), str(lockfile), str(wrong_manifest))
+
+    correct_manifest = tmp_path / "config" / "ritebook.toml"
+    correct_manifest.parent.mkdir()
+    correct_manifest.write_text("", encoding="utf-8")
+    result = reader.select((reference,), str(lockfile), str(correct_manifest))
+    assert result.entries[0].target == str(correct_manifest.parent / ".agents/skills/code-review")
+
+
+def test_json_lockfile_reader_does_not_echo_unknown_schema_version(tmp_path: Path) -> None:
+    unsupported_version = 123456789012345678901234567890
+    lockfile = write_lockfile(tmp_path, overrides={"schema_version": unsupported_version})
+    reference = ContributionSkillReference.parse("platform-skills/code-review")
+
+    with pytest.raises(ContributionLockfileReadError, match="unsupported lockfile schema_version; regenerate") as err:
+        resolve_entry(reference, str(lockfile))
+
+    assert str(unsupported_version) not in str(err.value)
+
+
 def test_json_lockfile_reader_rejects_target_id_inconsistent_with_portable_target(tmp_path: Path) -> None:
     lockfile = write_lockfile(tmp_path, skills=[lockfile_entry(target_id=f"sha256:{'d' * 64}")])
     reference = ContributionSkillReference.parse("platform-skills/code-review")

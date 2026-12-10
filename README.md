@@ -660,7 +660,8 @@ branch, and installation baseline. By default, Ritebook reads `ritebook.lock`
 from the current working directory and locates project targets relative to the
 requirements file. For personal skills, pass `--lockfile ~/.config/ritebook.lock`;
 the reference must identify one installed copy. If the manifest cannot be
-determined unambiguously, supply `--file`. Reviews use a fresh checkout under
+determined unambiguously, use `--file` to select the manifest recorded in the
+lockfile. Reviews use a fresh checkout under
 `~/.cache/ritebook/contributions` and preserve earlier checkouts and edits.
 Choose a custom contribution root outside installed skill trees, unmanaged
 targets reported by sync, source repositories, managed Git state, and earlier

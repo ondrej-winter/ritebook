@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, cast
 
@@ -324,7 +325,7 @@ def _owned_from_json(
         source_type = _required_str(entry, "source_type")
         _require_safe_source(source, source_type)
         owned = OwnedInstallation(
-            workflow=InstallationWorkflow(_required_str(entry, "workflow")),
+            workflow=_required_enum(entry, "workflow", InstallationWorkflow),
             requirement=_required_str(entry, "requirement"),
             index_name=_required_str(entry, "index_name"),
             skill_name=_required_str(entry, "skill_name"),
@@ -341,7 +342,7 @@ def _owned_from_json(
             skill_file=_required_str(entry, "skill_file"),
             installed_tree_digest=_required_str(entry, "installed_tree_digest"),
             desired=_required_bool(entry, "desired"),
-            status=InstallationStatus(_required_str(entry, "status")),
+            status=_required_enum(entry, "status", InstallationStatus),
             target_ref=_optional_str(entry, "target_ref"),
         )
     except (TypeError, ValueError) as err:
@@ -522,6 +523,14 @@ def _required_str(entry: Mapping[object, object], field_name: str) -> str:
         msg = f"{field_name} must be a non-empty string"
         raise ValueError(msg)
     return value
+
+
+def _required_enum[E: StrEnum](entry: Mapping[object, object], field_name: str, enum_type: type[E]) -> E:
+    value = _required_str(entry, field_name)
+    if value not in enum_type:
+        msg = f"{field_name} has an unsupported value"
+        raise ValueError(msg)
+    return enum_type(value)
 
 
 def _optional_str(entry: Mapping[object, object], field_name: str) -> str | None:

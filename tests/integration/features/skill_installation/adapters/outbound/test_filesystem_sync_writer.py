@@ -59,6 +59,26 @@ def test_sync_installs_and_updates_a_target_at_the_filesystem_name_limit(
     assert set(project.consumer.iterdir()) == {target, project.requirements, project.lockfile.parent}
 
 
+@pytest.mark.parametrize("reconcile", [False, True])
+def test_sync_writer_replaces_a_lockfile_at_the_filesystem_name_limit(tmp_path: Path, *, reconcile: bool) -> None:
+    lock = tmp_path / ("a" * os.pathconf(tmp_path, "PC_NAME_MAX"))
+    previous = b"old complete document"
+    lock.write_bytes(previous)
+    target = _tree(tmp_path / "target", "installed")
+    target_check = InstalledTreeCheck(str(target), canonical_tree_digest(target))
+    digest = f"sha256:{hashlib.sha256(previous).hexdigest()}"
+    candidate = GeneratedStateFile(str(lock), b"new complete document", private=False, expected_digest=digest)
+
+    writer = FilesystemSyncWriterAdapter()
+    if reconcile:
+        writer.write_reconciled_lockfile(candidate, (target_check,))
+    else:
+        writer.write_lockfile(candidate)
+
+    assert lock.read_bytes() == candidate.content
+    assert set(tmp_path.iterdir()) == {lock, target}
+
+
 def test_sync_reports_storage_failure_after_an_earlier_target_was_installed(
     tmp_path: Path, git_repository: GitRepositoryFactory, capsys: pytest.CaptureFixture[str]
 ) -> None:

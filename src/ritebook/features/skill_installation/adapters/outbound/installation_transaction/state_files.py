@@ -46,7 +46,7 @@ def read_regular_file(path: Path, *, private_journal: bool = False, sync_parent:
 def write_regular_file(path: Path, content: bytes, *, private: bool) -> None:
     """Replace a complete regular file within its verified parent directory."""
     with open_verified_directory(path.parent, create=True, label="installation state directory") as parent_fd:
-        temporary = f".{path.name}.{uuid4().hex}.tmp"
+        temporary = f".ritebook-state-{uuid4().hex}.tmp"
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
         descriptor = os.open(temporary, flags, 0o600, dir_fd=parent_fd)
         try:

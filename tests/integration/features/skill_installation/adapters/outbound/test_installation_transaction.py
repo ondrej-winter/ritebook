@@ -94,6 +94,37 @@ def test_direct_install_force_replaces_target_at_the_filesystem_name_limit(
     assert set(project.consumer.iterdir()) == {target, project.requirements}
 
 
+def test_direct_install_writes_an_ownership_registry_at_the_filesystem_name_limit(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    project = create_sync_project(tmp_path, git_repository)
+    state = tmp_path / "state"
+    state.mkdir()
+    ownership = state / ("a" * os.pathconf(state, "PC_NAME_MAX"))
+    target = project.consumer / "direct"
+
+    result = project.cli(
+        "skills",
+        "install",
+        REFERENCE,
+        "--target",
+        str(target),
+        "--registry-path",
+        str(project.registry),
+        "--installation-registry-path",
+        str(ownership),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (target / "guide.md").read_text() == "original verified guide\n"
+    [record] = json.loads(ownership.read_bytes())["installations"]
+    assert record["canonical_target"] == str(target)
+    assert stat.S_IMODE(ownership.stat().st_mode) == 0o600
+    transactions = state / "transactions"
+    assert set(state.iterdir()) == {ownership, state / "installation.lock", transactions}
+    assert not list(transactions.iterdir())
+
+
 def test_direct_install_translates_an_unresolvable_registry_home(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

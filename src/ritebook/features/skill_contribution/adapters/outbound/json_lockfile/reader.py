@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
@@ -95,6 +96,10 @@ class JsonContributionLockfileReader(ContributionSelectionPort):
         entries, unmanaged_targets = _parse_lock_records(payload)
         manifest = _manifest_path(lockfile, payload["requirements_file"], requirements_file)
         _validate_personal_scope(manifest, lockfile)
+        selected_reference = Path(os.path.relpath(manifest, lockfile.parent)).as_posix()
+        if selected_reference != payload["requirements_file"]:
+            msg = "selected requirements file does not match ritebook.lock; supply --file <manifest>"
+            raise ContributionLockfileReadError(msg)
         target_root = requirements_target_root(manifest)
         selected: list[ContributionLockfileEntry] = []
         target_ids: set[str] = set()
@@ -139,7 +144,7 @@ def _resolved_lockfile_path(lockfile_path: str | None) -> Path:
 def _parse_lock_records(payload: dict[str, object]) -> tuple[tuple[_ParsedEntry, ...], tuple[str, ...]]:
     schema_version = payload.get("schema_version")
     if type(schema_version) is not int or schema_version != SCHEMA_VERSION:
-        detail = f": {schema_version}" if type(schema_version) is int else ""
+        detail = f": {schema_version}" if type(schema_version) is int and schema_version in (1, 2) else ""
         msg = f"unsupported lockfile schema_version{detail}; regenerate ritebook.lock with skills sync"
         raise ContributionLockfileReadError(msg)
     if set(payload) != ROOT_FIELDS:

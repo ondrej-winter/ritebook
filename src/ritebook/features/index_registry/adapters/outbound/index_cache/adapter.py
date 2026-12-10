@@ -4,24 +4,24 @@ from __future__ import annotations
 
 import hashlib
 import os
-import secrets
 import stat
 from contextlib import suppress
 from pathlib import Path
 
 from ritebook.features.index_registry.adapters.outbound.cache_paths import (
     UnsafeCachePathError,
-    canonical_cache_location,
+    canonical_filesystem_location,
+    is_temporary_artifact_name,
     open_owned_cache_directory,
     registry_cache_root,
     require_owned_cache_path,
+    temporary_artifact_name,
 )
 from ritebook.features.index_registry.application.errors import DamagedIndexGenerationError, IndexCacheError
 from ritebook.shared_kernel.identifiers import require_index_name
 
 SHA256_HEX_LENGTH = 64
 INDEX_NAME = "ritebook-index.json"
-TEMPORARY_PREFIX = f".{INDEX_NAME}."
 
 
 class FilesystemIndexCache:
@@ -65,7 +65,7 @@ class FilesystemIndexCache:
         directory_prepared = False
         try:
             if preserve_path is not None:
-                preserve_path = str(canonical_cache_location(Path(preserve_path)))
+                preserve_path = str(canonical_filesystem_location(Path(preserve_path)))
             require_owned_cache_path(path, root, regular_file=True)
             with suppress(IndexCacheError):
                 _recover_alias_root(
@@ -137,7 +137,7 @@ def _index_exists(directory: int) -> bool:
 
 
 def _replace_index(directory: int, content: bytes, *, preserve: bool) -> None:
-    name = f"{TEMPORARY_PREFIX}{secrets.token_hex(16)}.tmp"
+    name = temporary_artifact_name(INDEX_NAME)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     descriptor = os.open(name, flags, mode=0o600, dir_fd=directory)
     try:
@@ -250,5 +250,5 @@ def _discard_temporaries(directory: int) -> None:
 
 
 def _discard_temporary(directory: int, entry: os.DirEntry[str]) -> None:
-    if entry.name.startswith(TEMPORARY_PREFIX) and entry.name.endswith(".tmp") and entry.is_file(follow_symlinks=False):
+    if is_temporary_artifact_name(INDEX_NAME, entry.name) and entry.is_file(follow_symlinks=False):
         os.unlink(entry.name, dir_fd=directory)

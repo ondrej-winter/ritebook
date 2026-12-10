@@ -155,6 +155,10 @@ class FilesystemInstallationTransaction:
         """Return the canonical digest of a managed target tree."""
         return canonical_tree_digest(Path(target).expanduser())
 
+    def validate_target(self, target_path: str) -> None:
+        """Reject unsafe or reserved targets before staging creates directories."""
+        self._require_disjoint_from_state(_require_safe_mutation_target(Path(target_path)))
+
     def replace_tree(
         self,
         *,

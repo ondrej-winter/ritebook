@@ -178,6 +178,28 @@ def test_json_index_writer_preserves_existing_file_when_temporary_write_fails(
     assert temporary_index_paths(tmp_path) == []
 
 
+def test_json_index_writer_rejects_an_incomplete_temporary_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output_path = tmp_path / "ritebook-index.json"
+    output_path.write_bytes(b"old content")
+    open_descriptor = writer.os.fdopen
+
+    def open_with_short_write(descriptor: int, mode: str) -> BinaryIO:
+        staged = open_descriptor(descriptor, mode)
+        write = staged.write
+        monkeypatch.setattr(staged, "write", lambda content: write(content[:-1]))
+        return staged
+
+    monkeypatch.setattr(writer.os, "fdopen", open_with_short_write)
+
+    with pytest.raises(PublishIndexWriteError):
+        JsonIndexWriter().write_index(empty_catalog(), str(output_path))
+
+    assert output_path.read_bytes() == b"old content"
+    assert temporary_index_paths(tmp_path) == []
+
+
 def test_json_index_writer_removes_temporary_file_if_opening_it_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

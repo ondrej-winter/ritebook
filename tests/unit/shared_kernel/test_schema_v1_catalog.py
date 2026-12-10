@@ -41,6 +41,16 @@ def test_parse_schema_v1_catalog_bytes_does_not_echo_invalid_version_data(untrus
     assert "private-value" not in str(failure.value)
 
 
+def test_parse_schema_v1_catalog_bytes_does_not_echo_invalid_path_data() -> None:
+    payload = _catalog_payload()
+    payload["skills"] = [_skill("not a portable path: private-value")]
+
+    with pytest.raises(SchemaV1CatalogError, match=r"structure:.*non-canonical identifier") as failure:
+        parse_schema_v1_catalog_bytes(json.dumps(payload).encode())
+
+    assert "private-value" not in str(failure.value)
+
+
 @pytest.mark.parametrize(
     ("path", "value"),
     [

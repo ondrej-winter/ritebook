@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+import secrets
 import stat
 from contextlib import contextmanager
 from pathlib import Path
@@ -17,10 +18,29 @@ if TYPE_CHECKING:
 DEFAULT_CACHE_ROOT = "~/.cache/ritebook"
 DEFAULT_REGISTRY_PATH = "~/.config/ritebook/indexes.json"
 REGISTRY_LOCK_SUFFIX = ".lock"
+_TEMPORARY_TOKEN_BYTES = 16
+_TEMPORARY_SUFFIX = ".tmp"
 
 
 class UnsafeCachePathError(OSError):
     """A managed cache path leaves its expected physical directory tree."""
+
+
+def temporary_artifact_name(filename: str) -> str:
+    """Allocate a unique name in the registry's temporary artifact namespace."""
+    return f".{filename}.ritebook-{secrets.token_hex(_TEMPORARY_TOKEN_BYTES)}{_TEMPORARY_SUFFIX}"
+
+
+def is_temporary_artifact_name(filename: str, candidate: str) -> bool:
+    """Identify reserved temporary names without matching unrelated dotfiles."""
+    prefix = f".{filename}.ritebook-"
+    token = candidate.removeprefix(prefix).removesuffix(_TEMPORARY_SUFFIX)
+    return (
+        candidate.startswith(prefix)
+        and candidate.endswith(_TEMPORARY_SUFFIX)
+        and len(token) == _TEMPORARY_TOKEN_BYTES * 2
+        and all(character in "0123456789abcdef" for character in token)
+    )
 
 
 def canonical_registry_path(registry_path: str | None) -> Path:
@@ -42,11 +62,11 @@ def registry_cache_root(cache_root: str | None, registry_path: str | None) -> Pa
 
 def canonical_cache_root(cache_root: str | None) -> Path:
     """Resolve the selected cache root without following managed descendants."""
-    return canonical_cache_location(Path(cache_root or DEFAULT_CACHE_ROOT).expanduser())
+    return canonical_filesystem_location(Path(cache_root or DEFAULT_CACHE_ROOT).expanduser())
 
 
-def canonical_cache_location(path: Path) -> Path:
-    """Resolve equivalent spellings for a cache root or a referenced generation."""
+def canonical_filesystem_location(path: Path) -> Path:
+    """Resolve equivalent filesystem spellings without conflating distinct files."""
     return _canonical_existing_components(path.resolve(strict=False))
 
 

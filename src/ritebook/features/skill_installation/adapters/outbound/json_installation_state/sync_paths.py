@@ -4,7 +4,11 @@ import os
 import stat
 from pathlib import Path, PurePosixPath
 
-from ritebook.adapters.outbound.filesystem.user_requirements import requirements_target_root, user_requirements_path
+from ritebook.adapters.outbound.filesystem.user_requirements import (
+    is_hardlink_alias,
+    requirements_target_root,
+    user_requirements_path,
+)
 from ritebook.features.skill_installation.application.dtos import (
     SyncPaths,
     require_portable_manifest_reference,
@@ -28,7 +32,9 @@ def resolve_sync_paths(requirements_file: str, lockfile_path: str | None) -> Syn
         lockfile = user_lockfile
     else:
         requirements = requested.resolve(strict=False)
-        if any(_same_spelling(path, user_manifest) for path in (requested, requirements)):
+        if any(_same_spelling(path, user_manifest) for path in (requested, requirements)) or _is_hardlink_alias(
+            requirements, user_manifest
+        ):
             msg = "select user requirements directly with skills sync --user, not through an alias"
             raise RequirementsReadError(msg)
         selected = (
@@ -41,6 +47,9 @@ def resolve_sync_paths(requirements_file: str, lockfile_path: str | None) -> Syn
             for reserved in (user_manifest, user_lockfile)
         ):
             msg = "project lockfile must not overwrite user configuration"
+            raise RequirementsReadError(msg)
+        if any(_is_hardlink_alias(lockfile, reserved) for reserved in (user_manifest, user_lockfile)):
+            msg = "project lockfile must not select user configuration through a hard link"
             raise RequirementsReadError(msg)
     return SyncPaths(
         lockfile_path=str(lockfile),
@@ -78,3 +87,11 @@ def _validate_user_files(manifest: Path, lockfile: Path) -> None:
 
 def _same_spelling(path: Path, other: Path) -> bool:
     return target_comparison_parts(str(path)) == target_comparison_parts(str(other))
+
+
+def _is_hardlink_alias(path: Path, reserved: Path) -> bool:
+    try:
+        return is_hardlink_alias(path, reserved)
+    except OSError as err:
+        msg = "unable to verify that project paths are separate from user configuration"
+        raise RequirementsReadError(msg) from err

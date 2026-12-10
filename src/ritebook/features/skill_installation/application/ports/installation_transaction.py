@@ -13,6 +13,9 @@ if TYPE_CHECKING:
 class InstallationTransaction(Protocol):
     """One locked target-and-state transaction."""
 
+    def validate_target(self, target_path: str) -> None:
+        """Reject overlap with installer-owned state before staging."""
+
     def replace_tree(
         self,
         *,

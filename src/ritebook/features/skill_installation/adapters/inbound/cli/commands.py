@@ -112,6 +112,10 @@ def _issue_detail(
         "; --force destructively replaces all selected targets. "
         "Review every current declaration before rerunning sync with --force."
     )
+    if issue.code == "unmanaged-target":
+        return (
+            detail + " The existing directory was preserved; replacement would establish a new installation baseline."
+        )
     if issue.code == "local-changes" and issue.requirement is not None:
         if ambiguous:
             return detail + " This skill has multiple destinations; contribution requires one installed match."

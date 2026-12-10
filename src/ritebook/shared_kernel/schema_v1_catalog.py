@@ -112,8 +112,9 @@ def parse_schema_v1_catalog_bytes(content: bytes) -> SchemaV1Catalog:
         skills = tuple(_validate_skill(value) for value in raw_skills)
         validate_catalog_paths(skill.path for skill in skills)
     except CatalogPathValidationError as err:
-        msg = f"invalid schema-v1 catalog structure: {err}"
-        raise SchemaV1CatalogError(msg) from err
+        msg = f"invalid schema-v1 catalog structure: {err.summary}."
+        # Catalog path errors include the original values for local lint diagnostics.
+        raise SchemaV1CatalogError(msg) from None
     except ValueError as err:
         raise SchemaV1CatalogError(str(err)) from err
 

@@ -7,6 +7,7 @@ from ritebook.cli import main
 from ritebook.features.index_registry.adapters.outbound.filesystem_registry import FilesystemIndexRegistry
 from ritebook.features.index_registry.adapters.outbound.filesystem_registry import adapter as registry_files
 from ritebook.features.index_registry.adapters.outbound.json_index import JsonIndexReader
+from ritebook.features.index_registry.adapters.outbound.sync_catalog import FilesystemSyncCatalogStorage
 from ritebook.features.index_registry.application.dtos import CachedSkillSummary, ListSkillsCommand
 from ritebook.features.index_registry.application.errors import IndexRegistryBusyError
 from ritebook.features.index_registry.application.use_cases import ListSkills
@@ -118,6 +119,48 @@ def test_relative_local_source_and_cache_root_survive_a_cwd_change(
     assert updated.returncode == 0, updated.stderr
     listed_after_update = project.cli("skills", "list", *flags)
     assert listed_after_update.stdout == listed.stdout
+
+
+@pytest.mark.parametrize("force_flags", [(), ("--force",)])
+def test_missing_local_source_is_not_reclassified_as_a_remote(
+    tmp_path: Path, git_repository: GitRepositoryFactory, force_flags: tuple[str, ...]
+) -> None:
+    root = tmp_path.resolve()
+    project = create_sync_project(root, git_repository, register=False)
+    flags = ("--registry-path", str(project.registry), "--cache-root", str(root / "index cache"))
+    added = project.cli("indexes", "add", "--source", str(project.upstream.path), *flags)
+    assert added.returncode == 0, added.stderr
+    original_registry = project.registry.read_bytes()
+    entry = json.loads(original_registry)["indexes"][0]
+    project.upstream.path.rename(root / "moved-source")
+
+    updated = project.cli("indexes", "update", entry["name"], *force_flags, *flags)
+
+    assert updated.returncode != 0
+    assert "restore" in updated.stderr
+    assert "local Git" in updated.stderr
+    assert project.registry.read_bytes() == original_registry
+    assert not list((root / "index cache").rglob("git"))
+
+
+def test_project_catalog_scope_uses_canonical_manifest_spelling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path.resolve()
+    home = root / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    manifest = root / "Ritebook.toml"
+    alias = root / "ritebook.toml"
+    manifest.touch()
+    if not alias.exists():
+        pytest.skip("requires a case-insensitive filesystem")
+    storage = FilesystemSyncCatalogStorage()
+
+    canonical = storage.registry_paths(str(manifest), None, uses_project_registry=True)
+    equivalent = storage.registry_paths(str(alias), None, uses_project_registry=True)
+
+    assert canonical.project_registry == equivalent.project_registry
 
 
 @pytest.mark.parametrize("force_flags", [(), ("--force",)])

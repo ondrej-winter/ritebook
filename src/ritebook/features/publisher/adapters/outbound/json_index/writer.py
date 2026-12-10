@@ -94,7 +94,9 @@ def _open_staged_file(descriptor: int) -> BinaryIO:
 
 
 def _write_and_sync(staged_file: BinaryIO, content: bytes) -> None:
-    staged_file.write(content)
+    if staged_file.write(content) != len(content):
+        msg = "temporary index write did not include the full payload"
+        raise OSError(msg)
     staged_file.flush()
     os.fsync(staged_file.fileno())
 

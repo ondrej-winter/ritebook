@@ -175,6 +175,47 @@ def test_user_commands_reject_a_symlinked_config_directory(
     assert not (elsewhere / "ritebook.lock").exists()
 
 
+def test_project_sync_rejects_a_hard_link_to_the_user_manifest(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    project = create_sync_project(tmp_path, git_repository, register=False)
+    home = Path(project.environment["HOME"])
+    manifest = home / ".config/ritebook.toml"
+    manifest.parent.mkdir()
+    manifest.write_text("skills = []\n")
+    alternate = project.consumer / "user.toml"
+    alternate.hardlink_to(manifest)
+
+    result = project.cli("skills", "sync", "--file", str(alternate))
+
+    assert result.returncode == 1
+    assert "select user requirements directly" in result.stderr
+    assert manifest.read_text() == "skills = []\n"
+    assert not (project.consumer / "ritebook.lock").exists()
+    assert not (home / ".config/ritebook.lock").exists()
+
+
+def test_project_sync_does_not_read_a_hard_link_to_the_user_lockfile(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    project = create_sync_project(tmp_path, git_repository, register=False)
+    home = Path(project.environment["HOME"])
+    assert project.cli("skills", "init", "--user").returncode == 0
+    assert project.cli("skills", "sync", "--user").returncode == 0
+    personal = home / ".config/ritebook.lock"
+    original = personal.read_bytes()
+    project.requirements.write_text("skills = []\n")
+    alternate = project.consumer / "ritebook.lock"
+    alternate.hardlink_to(personal)
+
+    result = project.cli("skills", "sync", "--force")
+
+    assert result.returncode == 1
+    assert "project lockfile must not select user configuration" in result.stderr
+    assert alternate.samefile(personal)
+    assert personal.read_bytes() == original
+
+
 def test_user_contribution_reads_the_installed_skill_from_home(
     tmp_path: Path,
     git_repository: GitRepositoryFactory,

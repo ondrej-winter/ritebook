@@ -1186,6 +1186,9 @@ class _Transaction:
         self.replace_calls: list[tuple[str, str, str | None]] = []
         self.committed_files: tuple[GeneratedStateFile, ...] = ()
 
+    def validate_target(self, _target_path: str) -> None:
+        pass
+
     def replace_tree(
         self,
         *,

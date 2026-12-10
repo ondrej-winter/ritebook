@@ -44,6 +44,7 @@ class FakeGitSource:
         self,
         *,
         source: str,
+        source_type: IndexSourceType,
         source_cache_path: str | None,
         cache_root: str | None,
         source_branch: str | None = None,
@@ -60,7 +61,7 @@ class FakeGitSource:
             )
             return PreparedIndexSource(
                 source=source,
-                source_type=IndexSourceType.GIT_URL,
+                source_type=source_type,
                 repository_path=f"/cache/git/{index_name}",
                 source_revision=UPDATED_SOURCE_REVISION,
                 index_content=index_name.encode(),

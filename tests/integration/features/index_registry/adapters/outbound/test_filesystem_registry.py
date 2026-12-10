@@ -328,22 +328,25 @@ def test_registry_and_cache_use_existing_on_disk_spelling(tmp_path: Path) -> Non
 
 def test_filesystem_registry_recovers_abandoned_temporary_file(tmp_path: Path) -> None:
     path = tmp_path / "indexes.json"
-    abandoned = tmp_path / ".indexes.json.abandoned.tmp"
+    abandoned = tmp_path / f".indexes.json.ritebook-{'a' * 32}.tmp"
     abandoned.write_text("partial", encoding="utf-8")
+    unrelated = tmp_path / f".indexes.json.{'d' * 32}.tmp"
+    unrelated.write_text("keep", encoding="utf-8")
 
     FilesystemIndexRegistry().upsert(entry(), str(path))
 
     assert path.is_file()
     assert not abandoned.exists()
+    assert unrelated.read_text(encoding="utf-8") == "keep"
 
 
 def test_registry_write_continues_if_abandoned_temp_cannot_be_removed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "indexes.json"
-    blocked = tmp_path / ".indexes.json.blocked.tmp"
+    blocked = tmp_path / f".indexes.json.ritebook-{'b' * 32}.tmp"
     blocked.write_text("partial", encoding="utf-8")
-    removable = tmp_path / ".indexes.json.removable.tmp"
+    removable = tmp_path / f".indexes.json.ritebook-{'c' * 32}.tmp"
     removable.write_text("partial", encoding="utf-8")
     unlink = Path.unlink
 

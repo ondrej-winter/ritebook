@@ -79,6 +79,7 @@ class GitSourceAdapter:
         self,
         *,
         source: str,
+        source_type: IndexSourceType,
         source_cache_path: str | None,
         cache_root: str | None,
         source_branch: str | None = None,
@@ -86,8 +87,11 @@ class GitSourceAdapter:
         force: bool = False,
     ) -> PreparedIndexSource:
         """Refresh or rebuild a remembered source for update-index."""
-        source_path = Path(source).expanduser()
-        if source_cache_path is None and _source_exists(source_path):
+        if source_type is IndexSourceType.LOCAL_GIT_REPO:
+            source_path = Path(source).expanduser()
+            if not _source_exists(source_path):
+                msg = "registered local Git repository is unavailable; restore it or register its new location"
+                raise IndexSourceError(msg)
             if source_branch is None and not force:
                 msg = "registered local Git index has no canonical source branch"
                 raise IndexSourceError(msg)
@@ -349,7 +353,7 @@ class GitSourceAdapter:
             ],
         )
         try:
-            remote_reference = result.stdout.decode("utf-8").strip()
+            remote_reference = result.stdout.decode("utf-8").removesuffix("\n")
         except UnicodeDecodeError as err:
             msg = "git source default branch is invalid"
             raise IndexSourceError(msg) from err
@@ -375,7 +379,7 @@ class GitSourceAdapter:
             ],
         )
         try:
-            branch = result.stdout.decode("utf-8").strip()
+            branch = result.stdout.decode("utf-8").removesuffix("\n")
         except UnicodeDecodeError as err:
             msg = "local index source branch is invalid"
             raise IndexSourceError(msg) from err

@@ -112,6 +112,33 @@ def test_direct_install_recognizes_an_unchanged_historical_baseline_and_preserve
     assert json.loads(ownership.read_bytes())["installations"][0]["installed_tree_digest"] == canonical
 
 
+def test_direct_install_rejects_state_overlap_before_creating_staging_parents(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    project = create_sync_project(tmp_path, git_repository)
+    state = project.consumer / "installer-state"
+    target = state / "transactions" / "nested" / "code-review"
+
+    result = project.cli(
+        "skills",
+        "install",
+        REFERENCE,
+        "--target",
+        str(target),
+        "--force",
+        "--registry-path",
+        str(project.registry),
+        "--installation-registry-path",
+        str(state / "installations.json"),
+    )
+
+    assert result.returncode == 1
+    assert "overlaps the installer's state" in result.stderr
+    assert not (state / "transactions").exists()
+    assert not (state / "installations.json").exists()
+    assert not (state / "installation-transaction.json").exists()
+
+
 @pytest.mark.parametrize("ledger", ["conflicting", "malformed"])
 def test_sync_custom_lockfile_survives_relocation_and_ignores_legacy_artifacts(
     tmp_path: Path,

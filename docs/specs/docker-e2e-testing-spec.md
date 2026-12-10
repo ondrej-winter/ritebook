@@ -9,7 +9,7 @@
 - Accepted by / on: Ritebook maintainer / 2026-12-08 (scope and ownership
   boundary only; original contract acceptance not recorded).
 - Owner: Ritebook maintainers
-- Last reviewed: 2026-12-08
+- Last reviewed: 2026-12-10
 - Implementation state: Implemented
 - Dependencies: [Skill Linter](skill-linter-spec.md), [Publisher](publisher-spec.md), [Index Registry](index-registry-spec.md), [Skill Installation](skill-installation-spec.md), [Skill Contribution](skill-contribution-spec.md), and [Shared Catalog Contract](shared-catalog-contract-spec.md)
 

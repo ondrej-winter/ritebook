@@ -4,6 +4,7 @@ import hashlib
 import stat
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 import pytest
@@ -13,6 +14,7 @@ from ritebook.features.skill_installation.adapters.outbound.source_repository im
 )
 from ritebook.features.skill_installation.application.dtos import InstallableSkill, RegisteredSkillIndex
 from ritebook.features.skill_installation.application.errors import (
+    InstallationPersistenceError,
     SkillSourceResolutionError,
 )
 
@@ -86,6 +88,33 @@ def test_source_repository_verifies_bound_commit_and_cleans_snapshot(
         ["git", "-C", str(repository), "cat-file", "-t", REVISION],
         ["git", "-C", str(repository), "show", f"{REVISION}:ritebook-index.json"],
     ]
+
+
+@pytest.mark.parametrize("already_failed", [False, True])
+def test_source_repository_reports_snapshot_cleanup_failure_without_losing_primary_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, already_failed: bool
+) -> None:
+    def fail_cleanup(_scratch: TemporaryDirectory[str]) -> None:
+        msg = "raw filesystem diagnostics"
+        raise OSError(msg)
+
+    monkeypatch.setattr(TemporaryDirectory, "cleanup", fail_cleanup)
+    adapter = SourceRepositoryAdapter(GitObjectRunner())
+    primary = SkillSourceResolutionError("primary source error")
+
+    def finish() -> None:
+        if already_failed:
+            raise primary
+
+    with (
+        pytest.raises(InstallationPersistenceError, match="unable to clean up the private source snapshot") as exc,
+        adapter.open_source(registered_skill_index(tmp_path)) as source,
+    ):
+        finish()
+
+    assert source.repository_path in str(exc.value)
+    assert ("primary source error" in str(exc.value)) == already_failed
+    assert "raw filesystem diagnostics" not in str(exc.value)
 
 
 def test_source_repository_rejects_cached_index_digest_mismatch_before_git(

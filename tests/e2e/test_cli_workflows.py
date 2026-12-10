@@ -1041,7 +1041,9 @@ target = "claude"
 """.lstrip(),
         encoding="utf-8",
     )
-    blocked_parent.write_text("not a directory\n", encoding="utf-8")
+    # A readable, non-writable directory allows lockfile discovery to establish
+    # absence; only the later attempt to create the staged lockfile fails.
+    blocked_parent.mkdir(mode=0o500)
 
     result = run_cli(
         [
@@ -1059,10 +1061,11 @@ target = "claude"
 
     result.assert_failure()
     assert result.stdout == ""
-    assert "lockfile parent" in result.stderr
+    assert "unable to write sync lockfile" in result.stderr
+    assert "Inspect targets and the lockfile before rerunning" in result.stderr
     assert (target / "SKILL.md").is_file()
     assert not (consumer_repo / ".ritebook").exists()
-    assert blocked_parent.read_text(encoding="utf-8") == "not a directory\n"
+    assert list(blocked_parent.iterdir()) == []
     assert not lockfile.exists()
 
 

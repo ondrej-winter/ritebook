@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import stat
 from pathlib import Path
 from typing import Any, cast
@@ -177,6 +178,60 @@ def test_json_installation_state_does_not_bootstrap_undesired_lock_entries(
 
     assert [entry.skill_name for entry in result.entries] == ["current"]
     assert result.digest == _bytes_digest(state_file.content)
+
+
+def test_json_installation_state_rejects_nonregular_lockfile_before_opening_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lockfile = tmp_path / "ritebook.lock"
+    os.mkfifo(lockfile)
+
+    def reject_fifo_read(path: Path) -> bytes:
+        pytest.fail(f"attempted a blocking read of {path.name}")
+
+    monkeypatch.setattr(Path, "read_bytes", reject_fifo_read)
+
+    with pytest.raises(InstallationPersistenceError, match="regular file"):
+        JsonInstallationStateAdapter().read_lockfile_ownership(
+            str(lockfile), requirements_file=str(tmp_path / "ritebook.toml")
+        )
+    assert lockfile.is_fifo()
+
+
+def test_json_installation_state_rejects_non_directory_lockfile_parent(tmp_path: Path) -> None:
+    parent = tmp_path / "not-a-directory"
+    parent.write_text("preserve this file", encoding="utf-8")
+
+    with pytest.raises(InstallationPersistenceError, match="safe path"):
+        JsonInstallationStateAdapter().read_lockfile_ownership(
+            str(parent / "ritebook.lock"), requirements_file=str(tmp_path / "ritebook.toml")
+        )
+    assert parent.read_text(encoding="utf-8") == "preserve this file"
+
+
+@pytest.mark.parametrize("overrides", [{"requirement": None}, {"target": "/machine/skills/code-review"}])
+def test_json_installation_state_rejects_malformed_lockfile_issues(
+    tmp_path: Path, overrides: dict[str, object]
+) -> None:
+    lockfile = tmp_path / "ritebook.lock"
+    lockfile.write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "requirements_file": "ritebook.toml",
+                "state": "partial",
+                "skills": [],
+                "issues": [
+                    {"code": "local-changes", "target": "code-review", "detail": "preserved", **overrides},
+                ],
+            }
+        )
+    )
+
+    with pytest.raises(InstallationPersistenceError, match="issue entry is malformed"):
+        JsonInstallationStateAdapter().read_lockfile_ownership(
+            str(lockfile), requirements_file=str(tmp_path / "ritebook.toml")
+        )
 
 
 def test_json_installation_state_hashes_the_exact_bytes_it_parses(

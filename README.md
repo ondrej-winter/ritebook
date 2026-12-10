@@ -202,7 +202,8 @@ uv run ritebook indexes add --source ./internal-skills
 Ritebook records absolute locations for local sources and index caches, so updates
 and listings work from another directory. If an older registration contains a
 relative filesystem path, restore its known absolute location in `indexes.json`
-or set aside the affected entry and register the source again.
+or set aside the affected entry and register the source again. If a local
+repository moves, restore it at the recorded location or register its new path.
 
 Assign a local alias to resolve a published-name collision, or replace an
 existing registration with the same alias:
@@ -418,8 +419,9 @@ Direct `skills install` writes user-level installation state to:
 Direct installation state uses strict schema version 3 and records ownership,
 verified source provenance, and the installed-tree digest. On POSIX, Ritebook
 writes `indexes.json` and `installations.json` with mode `0600`. Persisted sources
-exclude standard-URL user-info; `indexes list` also strips it from displayed
-sources. Legacy or unsafe installation state requires inspection and regeneration.
+exclude standard-URL user-info. `indexes list` omits URL user-info, queries, and
+fragments from its display. Legacy or unsafe installation state requires
+inspection and regeneration.
 
 After an interrupted direct install, the next install under the same lock
 attempts recovery. If a live candidate was edited, replaced, or installed by

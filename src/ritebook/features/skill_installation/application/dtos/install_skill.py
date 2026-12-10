@@ -17,6 +17,8 @@ from ritebook.shared_kernel.catalog_paths import validate_catalog_path
 from ritebook.shared_kernel.portable_paths import validate_portable_relative_posix_path
 from ritebook.shared_kernel.text_safety import require_portable_text
 
+from .target_path import require_portable_sync_target
+
 if TYPE_CHECKING:
     from ritebook.features.index_registry.application.dtos import DeclaredIndex
 
@@ -429,9 +431,9 @@ class ReconciliationIssue:
             SkillReference.parse(self.requirement)
 
     def validate_lockfile_text(self) -> None:
-        """Require terminal-safe text when accepting or writing a persisted issue."""
+        """Validate portable, terminal-safe issue fields at the lockfile boundary."""
         require_portable_text(self.detail, field_name="Issue detail")
-        require_portable_text(self.target, field_name="Issue target")
+        require_portable_sync_target(self.target)
 
 
 @dataclass(frozen=True)

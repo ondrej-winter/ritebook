@@ -140,6 +140,38 @@ def test_contribution_targets_the_recorded_branch_after_source_default_changes(
     assert (checkout / "skills" / "code-review" / "guide.md").read_text() == "local overlapping edit\n"
 
 
+def test_contribution_reports_selection_when_bound_index_cannot_be_verified(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    root = tmp_path.resolve()
+    project = create_sync_project(root, git_repository)
+    project.sync().check_returncode()
+    (project.target / "guide.md").write_text("local review edit\n")
+    lock = json.loads(project.lockfile.read_bytes())
+    lock["skills"][0]["index_digest"] = f"sha256:{'0' * 64}"
+    project.lockfile.write_text(json.dumps(lock))
+    baseline = project.lockfile.read_bytes()
+    review_root = root / "reviews"
+
+    result = project.cli(
+        "skills",
+        "contribute",
+        REFERENCE,
+        "--lockfile",
+        str(project.lockfile),
+        "--file",
+        str(project.requirements),
+        "--contribution-root",
+        str(review_root),
+    )
+
+    assert result.returncode == 1
+    assert REFERENCE in result.stderr
+    assert "reinstall" in result.stderr
+    assert not review_root.exists()
+    assert project.lockfile.read_bytes() == baseline
+
+
 def test_mode_only_difference_is_not_already_upstream(tmp_path: Path, git_repository: GitRepositoryFactory) -> None:
     root = tmp_path.resolve()
     project = create_sync_project(root, git_repository)

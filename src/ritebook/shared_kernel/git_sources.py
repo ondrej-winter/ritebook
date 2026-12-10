@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import SplitResult, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from ritebook.shared_kernel.text_safety import require_portable_text
 
@@ -35,7 +35,11 @@ def require_safe_persisted_source(source: str, source_type: str) -> None:
     """Reject secret-bearing source forms before persistence or use."""
     if source_type != GIT_URL_SOURCE_TYPE or "://" not in source:
         return
-    parsed = urlsplit(source)
+    try:
+        parsed = urlsplit(source)
+    except ValueError:
+        msg = "Git URL has invalid syntax."
+        raise ValueError(msg) from None
     if parsed.username is not None or parsed.password is not None:
         raise ValueError(UNSAFE_GIT_SOURCE_MESSAGE)
 
@@ -44,18 +48,11 @@ def safe_source_display(source: str, source_type: str) -> str:
     """Return a credential-free source identifier for terminal output."""
     if source_type != GIT_URL_SOURCE_TYPE or "://" not in source:
         return source
-    parsed = urlsplit(source)
-    if parsed.username is None and parsed.password is None:
+    try:
+        parsed = urlsplit(source)
+    except ValueError:
+        return "redacted-source"
+    if "@" not in parsed.netloc and not parsed.query and not parsed.fragment:
         return source
-    hostname = parsed.hostname or "redacted-source"
-    if parsed.port is not None:
-        hostname = f"{hostname}:{parsed.port}"
-    return urlunsplit(
-        SplitResult(
-            parsed.scheme,
-            hostname,
-            parsed.path,
-            parsed.query,
-            parsed.fragment,
-        ),
-    )
+    authority = parsed.netloc.rsplit("@", maxsplit=1)[-1]
+    return urlunsplit((parsed.scheme, authority or "redacted-source", parsed.path, "", ""))

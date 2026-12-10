@@ -11,7 +11,7 @@ from ritebook.features.index_registry.adapters.outbound.git import GitSourceAdap
 from ritebook.features.index_registry.application.dtos import DeclaredIndex, IndexSourceType
 from ritebook.features.index_registry.application.errors import IndexSourceError
 from tests.git_fixtures import configure_fixture_remotes
-from tests.integration.conftest import GitRepositoryFactory
+from tests.integration.conftest import GitRepositoryFactory, run_git
 
 
 class RecordingRunner:
@@ -114,6 +114,21 @@ def test_local_source_reads_its_own_index_without_refreshing_it(
     assert result.index_content == b"committed index"
     assert git_index.read_bytes() == previous_index
     assert not (tmp_path / "caller-index").exists()
+
+
+def test_local_source_preserves_the_exact_canonical_branch(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    source = git_repository(tmp_path / "source")
+    (source.path / "ritebook-index.json").write_bytes(b"committed index")
+    revision = source.commit_all("Add catalog")
+    branch = "topic\u00a0"
+    run_git(source.path, "branch", "-m", branch)
+
+    result = GitSourceAdapter().prepare_source(str(source.path), None)
+
+    assert result.source_branch == f"refs/heads/{branch}"
+    assert result.source_revision == revision
 
 
 def test_git_source_adapter_rejects_dirty_local_git_repo(tmp_path: Path) -> None:
@@ -259,6 +274,7 @@ def test_git_refresh_declines_unrecognized_cache_path_before_dispatch(tmp_path: 
     with pytest.raises(IndexSourceError, match="managed Git clone"):
         GitSourceAdapter(runner).refresh_source(
             source="git@example.com:company/skills.git",
+            source_type=IndexSourceType.GIT_URL,
             source_cache_path=str(tmp_path / "not-managed"),
             cache_root=str(tmp_path / "cache"),
             registry_path=str(tmp_path / "indexes.json"),
@@ -275,6 +291,7 @@ def test_git_source_adapter_refreshes_existing_clone(tmp_path: Path) -> None:
 
     GitSourceAdapter(runner).refresh_source(
         source="git@example.com:company/skills.git",
+        source_type=IndexSourceType.GIT_URL,
         source_cache_path=str(clone_path),
         cache_root=str(tmp_path),
         source_branch="refs/heads/main",
@@ -319,6 +336,7 @@ def test_git_source_adapter_reads_index_from_selected_revision(tmp_path: Path) -
 
     result = GitSourceAdapter(runner).refresh_source(
         source="git@example.com:company/skills.git",
+        source_type=IndexSourceType.GIT_URL,
         source_cache_path=str(clone_path),
         cache_root=str(tmp_path),
         source_branch="refs/heads/main",
@@ -337,6 +355,7 @@ def test_git_source_adapter_rejects_unavailable_source_revision(tmp_path: Path) 
     with pytest.raises(IndexSourceError, match="git source operation failed"):
         GitSourceAdapter(RecordingRunner(failing_operation="rev-parse")).refresh_source(
             source="git@example.com:company/skills.git",
+            source_type=IndexSourceType.GIT_URL,
             source_cache_path=str(clone_path),
             cache_root=str(tmp_path),
             source_branch="refs/heads/main",
@@ -390,6 +409,7 @@ def test_git_source_force_refresh_uses_fresh_managed_clone(tmp_path: Path) -> No
 
     result = GitSourceAdapter(runner).refresh_source(
         source="git@example.com:company/skills.git",
+        source_type=IndexSourceType.GIT_URL,
         source_cache_path=str(clone_path),
         cache_root=str(tmp_path),
         registry_path=str(tmp_path / "indexes.json"),
@@ -410,6 +430,7 @@ def test_git_source_discards_only_registry_owned_managed_clone(tmp_path: Path) -
     adapter = GitSourceAdapter(runner)
     candidate = adapter.refresh_source(
         source="git@example.com:company/skills.git",
+        source_type=IndexSourceType.GIT_URL,
         source_cache_path=None,
         cache_root=str(cache_root),
         registry_path=str(registry_path),

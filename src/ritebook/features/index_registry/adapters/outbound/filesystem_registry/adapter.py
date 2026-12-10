@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import stat
-import tempfile
 import time
 from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
@@ -14,6 +13,8 @@ from typing import IO, TYPE_CHECKING, Any
 from ritebook.features.index_registry.adapters.outbound.cache_paths import (
     REGISTRY_LOCK_SUFFIX,
     canonical_registry_path,
+    is_temporary_artifact_name,
+    temporary_artifact_name,
 )
 from ritebook.features.index_registry.adapters.outbound.durable_directories import (
     ensure_durable_directory,
@@ -405,12 +406,9 @@ def _write_payload(path: Path, payload: dict[str, object]) -> None:
     temp_path: Path | None = None
     try:
         _remove_abandoned_temporary_files(path)
-        descriptor, temp_name = tempfile.mkstemp(
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-        )
-        temp_path = Path(temp_name)
+        candidate = path.with_name(temporary_artifact_name(path.name))
+        descriptor = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        temp_path = candidate
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             stream.write(content)
             stream.flush()
@@ -432,10 +430,9 @@ def _write_payload(path: Path, payload: dict[str, object]) -> None:
 
 
 def _remove_abandoned_temporary_files(path: Path) -> None:
-    prefix = f".{path.name}."
     with suppress(OSError):
         for temporary_path in path.parent.iterdir():
-            if temporary_path.name.startswith(prefix) and temporary_path.name.endswith(".tmp"):
+            if is_temporary_artifact_name(path.name, temporary_path.name):
                 with suppress(OSError):
                     if temporary_path.is_file(follow_symlinks=False):
                         temporary_path.unlink(missing_ok=True)

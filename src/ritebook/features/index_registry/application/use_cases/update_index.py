@@ -116,6 +116,7 @@ class UpdateIndex(UpdateIndexPort):
         """Refresh one registry entry and return its updated result."""
         prepared_source = self._git_source.refresh_source(
             source=existing.source,
+            source_type=existing.source_type,
             source_branch=existing.source_branch if isinstance(existing, RegisteredIndex) else None,
             source_cache_path=existing.source_cache_path if isinstance(existing, RegisteredIndex) else None,
             cache_root=command.cache_root,

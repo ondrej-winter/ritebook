@@ -187,6 +187,7 @@ class SyncCatalogs:
                 previous = _previous_binding(binding)
                 source = self._git.refresh_source(
                     source=previous.source,
+                    source_type=previous.source_type,
                     source_branch=previous.source_branch,
                     source_cache_path=previous.source_cache_path,
                     cache_root=None,

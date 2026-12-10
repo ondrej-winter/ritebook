@@ -19,6 +19,8 @@ from ritebook.features.skill_installation.application.dtos import (
     ResolvedSkillSource,
 )
 from ritebook.features.skill_installation.application.errors import (
+    InstallationPersistenceError,
+    SkillInstallationError,
     SkillSourceResolutionError,
 )
 from ritebook.shared_kernel import validate_portable_relative_posix_path
@@ -54,15 +56,32 @@ class SourceRepositoryAdapter:
         except OSError as err:
             msg = "unable to create a private workspace for the selected commit"
             raise SkillSourceResolutionError(msg) from err
-        with scratch as temporary_path:
+        snapshot = Path(scratch.name)
+        failure: BaseException | None = None
+        try:
+            snapshot = snapshot.resolve()
             yield ResolvedSkillSource(
                 source=index.source,
                 source_type=index.source_type,
-                repository_path=str(Path(temporary_path).resolve()),
+                repository_path=str(snapshot),
                 source_revision=index.source_revision,
                 source_branch=index.source_branch,
                 index_digest=index.index_digest,
             )
+        except BaseException as err:
+            failure = err
+            raise
+        finally:
+            try:
+                scratch.cleanup()
+            except OSError as err:
+                msg = f"unable to clean up the private source snapshot; inspect {snapshot}"
+                if failure is None:
+                    raise InstallationPersistenceError(msg) from err
+                if isinstance(failure, SkillInstallationError):
+                    combined = f"{failure}; {msg}"
+                    raise InstallationPersistenceError(combined) from failure
+                failure.add_note(msg)
 
     def materialize_skill(
         self,

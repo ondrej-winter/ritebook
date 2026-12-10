@@ -75,6 +75,45 @@ def test_json_lockfile_reader_defaults_to_repo_lockfile(
     assert result.skill_name == "code-review"
 
 
+@pytest.mark.parametrize("filename", ["ritebook.toml", "ritebook.lock"])
+def test_json_lockfile_reader_rejects_project_alias_of_personal_state(
+    filename: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    user_config = home / ".config"
+    user_config.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    personal_lockfile = write_lockfile(user_config)
+    project = tmp_path / "checkout"
+    project.mkdir()
+    project_lockfile = write_lockfile(project)
+    project_file = project / filename
+    project_file.unlink()
+    project_file.hardlink_to(user_config / filename)
+    reference = ContributionSkillReference.parse("platform-skills/code-review")
+
+    assert resolve_entry(reference, str(personal_lockfile)).target == str(home / ".agents/skills/code-review")
+    with pytest.raises(ContributionLockfileReadError, match="selected together"):
+        resolve_entry(reference, str(project_lockfile))
+
+
+def test_json_lockfile_reader_never_uses_personal_state_as_project_state_by_case_alias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    user_config = home / ".config"
+    user_config.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    write_lockfile(user_config)
+    alias = home / ".CONFIG" / "ritebook.lock"
+    if not alias.is_file():
+        pytest.skip("filesystem does not resolve alternate case spellings")
+    reference = ContributionSkillReference.parse("platform-skills/code-review")
+
+    with pytest.raises(ContributionLockfileReadError, match="selected together"):
+        resolve_entry(reference, str(alias))
+
+
 def test_json_lockfile_reader_resolves_exact_collection_child_requirement(
     tmp_path: Path,
 ) -> None:
@@ -452,6 +491,8 @@ def test_json_lockfile_reader_rejects_retained_status_for_a_desired_entry(tmp_pa
                 {"code": "local-changes", "detail": "preserved", "target": "tools/review", "requirement": "review"}
             ]
         },
+        {"issues": [{"code": "local-changes", "detail": "preserved", "target": "tools/review", "requirement": None}]},
+        {"issues": [{"code": "local-changes", "detail": "preserved", "target": "/machine/tools/review"}]},
         {"issues": [{"code": "local-changes", "detail": "unsafe\rtext", "target": "tools/review"}]},
     ],
 )

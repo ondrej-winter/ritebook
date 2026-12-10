@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from ritebook.features.index_registry.adapters.outbound.cache_paths import (
     DEFAULT_CACHE_ROOT,
+    canonical_filesystem_location,
     canonical_registry_path,
     is_symlink_free_under_home,
 )
@@ -28,7 +29,7 @@ class FilesystemSyncCatalogStorage:
     ) -> SyncRegistryPaths:
         """Key project registry identity by the canonical selected manifest."""
         try:
-            manifest = Path(requirements_file).expanduser().resolve(strict=False)
+            manifest = canonical_filesystem_location(Path(requirements_file).expanduser())
             digest = hashlib.sha256(str(manifest).encode("utf-8")).hexdigest()
             project = Path(DEFAULT_CACHE_ROOT).expanduser() / "projects" / digest / "indexes.json"
             if uses_project_registry:

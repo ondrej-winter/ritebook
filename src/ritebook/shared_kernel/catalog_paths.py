@@ -34,6 +34,16 @@ class CatalogPathValidationReason(StrEnum):
     MIXED_NODE = "mixed-node"
 
 
+_PATH_ERROR_SUMMARIES = {
+    CatalogPathValidationReason.MALFORMED_PATH: "Catalog path is not a literal relative POSIX path",
+    CatalogPathValidationReason.INVALID_DEPTH: "Catalog path must contain one or two segments",
+    CatalogPathValidationReason.INVALID_SEGMENT: "Catalog path contains a non-canonical identifier segment",
+    CatalogPathValidationReason.NON_PORTABLE_SEGMENT: "Catalog path contains a non-portable segment",
+    CatalogPathValidationReason.DUPLICATE_PATH: "Catalog contains duplicate skill path",
+    CatalogPathValidationReason.MIXED_NODE: "Catalog node cannot be both a root skill and a collection",
+}
+
+
 class CatalogPathValidationError(ValueError):
     """Report a technology-neutral schema-v1 catalog path failure."""
 
@@ -48,7 +58,13 @@ class CatalogPathValidationError(ValueError):
         self.reason = reason
         self.path = path
         self.related_path = related_path
-        super().__init__(_error_message(reason, path, related_path))
+        detail = f"{path!r} conflicts with {related_path!r}" if related_path is not None else repr(path)
+        super().__init__(f"{self.summary}: {detail}.")
+
+    @property
+    def summary(self) -> str:
+        """Describe the violation without reproducing untrusted field contents."""
+        return _PATH_ERROR_SUMMARIES[self.reason]
 
 
 @dataclass(frozen=True)
@@ -136,21 +152,3 @@ def _is_malformed_literal(value: str) -> bool:
         or "\\" in value
         or any(part in {".", ".."} for part in value.split("/"))
     )
-
-
-def _error_message(
-    reason: CatalogPathValidationReason,
-    path: str,
-    related_path: str | None,
-) -> str:
-    if reason is CatalogPathValidationReason.MALFORMED_PATH:
-        return f"Catalog path is not a literal relative POSIX path: {path!r}."
-    if reason is CatalogPathValidationReason.INVALID_DEPTH:
-        return f"Catalog path must contain one or two segments: {path!r}."
-    if reason is CatalogPathValidationReason.INVALID_SEGMENT:
-        return f"Catalog path contains a non-canonical identifier segment: {path!r}."
-    if reason is CatalogPathValidationReason.NON_PORTABLE_SEGMENT:
-        return f"Catalog path contains a non-portable segment: {path!r}."
-    if reason is CatalogPathValidationReason.DUPLICATE_PATH:
-        return f"Catalog contains duplicate skill path: {path!r}."
-    return f"Catalog node cannot be both a root skill and a collection: {path!r} conflicts with {related_path!r}."

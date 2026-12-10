@@ -8,7 +8,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, cast
 
-from ritebook.adapters.outbound.filesystem.user_requirements import requirements_target_root, user_requirements_path
+from ritebook.adapters.outbound.filesystem.user_requirements import (
+    is_hardlink_alias,
+    requirements_target_root,
+    user_requirements_path,
+)
 from ritebook.features.skill_contribution.application.dtos import (
     ContributionLockfileEntry,
     ContributionSelection,
@@ -28,6 +32,7 @@ from ritebook.features.skill_installation.application.dtos import (
     require_portable_sync_target,
     require_target_nickname,
     sync_target_id,
+    target_comparison_parts,
 )
 from ritebook.shared_kernel import require_safe_persisted_source
 from ritebook.shared_kernel.git_sources import require_portable_git_url
@@ -89,10 +94,7 @@ class JsonContributionLockfileReader(ContributionSelectionPort):
         payload, digest = _read_payload(lockfile)
         entries, unmanaged_targets = _parse_lock_records(payload)
         manifest = _manifest_path(lockfile, payload["requirements_file"], requirements_file)
-        user_manifest = user_requirements_path()
-        if (manifest == user_manifest) != (lockfile == user_manifest.with_name("ritebook.lock")):
-            msg = "user requirements and ~/.config/ritebook.lock must be selected together"
-            raise ContributionLockfileReadError(msg)
+        _validate_personal_scope(manifest, lockfile)
         target_root = requirements_target_root(manifest)
         selected: list[ContributionLockfileEntry] = []
         target_ids: set[str] = set()
@@ -216,6 +218,27 @@ def _ambiguous_manifest_error() -> ContributionLockfileReadError:
     )
 
 
+def _validate_personal_scope(manifest: Path, lockfile: Path) -> None:
+    user_manifest = user_requirements_path()
+    user_lockfile = user_manifest.with_name("ritebook.lock")
+    if (manifest, lockfile) == (user_manifest, user_lockfile):
+        return
+    reserved = (user_manifest, user_lockfile)
+    spellings = {target_comparison_parts(str(path)) for path in reserved}
+    try:
+        aliases_personal = any(
+            target_comparison_parts(str(path.resolve(strict=True))) in spellings
+            or any(is_hardlink_alias(path, user_path) for user_path in reserved)
+            for path in (manifest, lockfile)
+        )
+    except OSError as err:
+        msg = "could not verify whether the selected files refer to personal Ritebook state"
+        raise ContributionLockfileReadError(msg) from err
+    if aliases_personal:
+        msg = "user requirements and ~/.config/ritebook.lock must be selected together using those paths"
+        raise ContributionLockfileReadError(msg)
+
+
 def _portable_target(entry: ContributionLockfileEntry) -> str:
     try:
         target = require_portable_sync_target(entry.target)
@@ -249,7 +272,7 @@ def _unmanaged_issue_targets(value: object) -> tuple[str, ...]:
                 msg = "ritebook.lock issue entry is malformed"
                 raise ContributionLockfileReadError(msg)
         requirement = issue.get("requirement")
-        if requirement is not None and (not isinstance(requirement, str) or not requirement):
+        if "requirement" in issue and (not isinstance(requirement, str) or not requirement):
             msg = "ritebook.lock issue entry is malformed"
             raise ContributionLockfileReadError(msg)
         try:

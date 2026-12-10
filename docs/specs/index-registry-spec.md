@@ -140,7 +140,8 @@ Requirements:
 - Non-empty output includes the local alias, skill count, source type,
   updated timestamp, and remembered source.
 - Remembered sources are rendered through a defensive display form that removes
-  standard-URL user-info and never prints embedded credentials.
+  standard-URL user-info, queries, and fragments rather than risking display of
+  embedded credentials.
 - Both registry timestamps use canonical UTC text ending in `Z`. Reject
   malformed timestamps at the registry boundary before displaying metadata.
 
@@ -411,6 +412,8 @@ Registry provenance follows the
   registry-referenced generation and the current candidate while deterministically
   removing other content-addressed generations and temporary files. Registry
   writes similarly remove abandoned adapter-owned registry temporary files.
+  Use the reserved `.<artifact-name>.ritebook-<32-lowercase-hex>.tmp` namespace
+  for new temporary files; leave other temporary names untouched.
 - Cleanup never deletes legacy cache paths or files outside the expected
   content-addressed alias directory. Such paths remain readable until a successful
   registration or update switches the registry to a generated path.
@@ -548,7 +551,8 @@ Failed to update 1 index(es): platform-skills
   A branch selects a Git branch, not a tag, commit, or arbitrary revision.
 - The selected requirements file defines the project scope. Its canonical path
   identifies the project bindings so a different checkout or selected file
-  cannot inherit them merely by using the same alias. Persist generated
+  cannot inherit them merely by using the same alias. Equivalent spellings of
+  the same path select the same binding scope. Persist generated
   bindings and cached index bytes in Ritebook-managed state outside the checkout.
   Apply R5–R6 to the project binding. Do not write to the user-level registry or
   expose project-only aliases in global `indexes list`.

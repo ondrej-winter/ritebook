@@ -96,6 +96,7 @@ class InstallSkill(InstallSkillPort):
                     self._committed_skill_validator.validate(source, skill),
                 )
                 planned_target = self._installer.plan_target(command.target)
+                transaction.validate_target(planned_target.canonical_target)
                 matching_paths = self._installer.matching_target_paths(
                     planned_target, tuple(entry.canonical_target for entry in ownership)
                 )

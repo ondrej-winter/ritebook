@@ -211,6 +211,7 @@ def test_git_source_force_refresh_rebuilds_managed_clone(
 
     rebuilt = adapter.refresh_source(
         source=source,
+        source_type=IndexSourceType.GIT_URL,
         source_cache_path=initial.source_cache_path,
         cache_root=str(cache_root),
         source_branch=initial.source_branch,

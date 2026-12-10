@@ -160,8 +160,10 @@ def test_index_cache_recovers_abandoned_generation_before_next_write(
     orphan_directory.mkdir()
     (orphan_directory / "ritebook-index.json").write_text("orphan", encoding="utf-8")
     current_directory = Path(current_path).parent
-    abandoned_temporary = current_directory / ".ritebook-index.json.abandoned.tmp"
+    abandoned_temporary = current_directory / f".ritebook-index.json.ritebook-{'a' * 32}.tmp"
     abandoned_temporary.write_text("partial", encoding="utf-8")
+    unrelated = current_directory / ".ritebook-index.json.local-notes.tmp"
+    unrelated.write_text("keep", encoding="utf-8")
 
     cache.write_index(
         name="company-skills",
@@ -174,6 +176,7 @@ def test_index_cache_recovers_abandoned_generation_before_next_write(
     assert Path(current_path).exists()
     assert not abandoned_temporary.exists()
     assert not orphan_directory.exists()
+    assert unrelated.read_text(encoding="utf-8") == "keep"
 
 
 def test_cache_directory_sync_failure_preserves_the_referenced_generation(

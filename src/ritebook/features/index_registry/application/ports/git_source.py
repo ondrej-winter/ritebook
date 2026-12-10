@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from ritebook.features.index_registry.application.dtos import PreparedIndexSource
+    from ritebook.features.index_registry.application.dtos import IndexSourceType, PreparedIndexSource
 
 
 class GitSourcePort(Protocol):
@@ -23,13 +23,14 @@ class GitSourcePort(Protocol):
         self,
         *,
         source: str,
+        source_type: IndexSourceType,
         source_cache_path: str | None,
         cache_root: str | None,
         source_branch: str | None = None,
         registry_path: str | None = None,
         force: bool = False,
     ) -> PreparedIndexSource:
-        """Refresh a source; force permits branch discovery for legacy rebuilding."""
+        """Refresh a source using its recorded type; force permits legacy branch discovery."""
 
     def discard_source(
         self,

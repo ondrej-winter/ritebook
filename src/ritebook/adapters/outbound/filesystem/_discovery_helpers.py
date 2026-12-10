@@ -1,5 +1,7 @@
 """Internal filesystem discovery helpers."""
 
+import errno
+import stat
 from pathlib import Path
 
 from ritebook.adapters.outbound.filesystem.exceptions import (
@@ -12,15 +14,16 @@ from ritebook.adapters.outbound.filesystem.exceptions import (
 def validate_root(root: Path) -> None:
     """Validate that the configured skills root exists and is a directory."""
     try:
-        if not root.exists():
-            msg = f"Skills root does not exist: {root}"
-            raise SkillsRootNotFoundError(msg)
-        if not root.is_dir():
-            msg = f"Skills root is not a directory: {root}"
-            raise SkillsRootNotDirectoryError(msg)
+        mode = root.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError) as err:
+        msg = f"Skills root does not exist: {root}"
+        raise SkillsRootNotFoundError(msg) from err
     except OSError as err:
         msg = f"Unable to inspect skills root: {root}"
         raise FilesystemSkillDiscoveryError(msg) from err
+    if not stat.S_ISDIR(mode):
+        msg = f"Skills root is not a directory: {root}"
+        raise SkillsRootNotDirectoryError(msg)
 
 
 def named_file_candidates(
@@ -58,9 +61,10 @@ def _named_file_candidate(
     if named_file is None:
         return None, None
     try:
-        if named_file.is_symlink():
+        mode = named_file.stat(follow_symlinks=False).st_mode
+        if stat.S_ISLNK(mode):
             return None, named_file
-        if named_file.is_file():
+        if stat.S_ISREG(mode):
             return named_file, None
     except OSError as err:
         msg = f"Unable to inspect skill candidate: {named_file}"
@@ -87,8 +91,9 @@ def _visible_child_candidates(
         if child.name.startswith("."):
             continue
         try:
-            if child.is_symlink():
-                if child.is_dir():
+            mode = child.stat(follow_symlinks=False).st_mode
+            if stat.S_ISLNK(mode):
+                if _links_to_directory(child):
                     linked_file, linked_symlink = _named_file_candidate(
                         _directory_children(child),
                         file_name=file_name,
@@ -96,12 +101,23 @@ def _visible_child_candidates(
                     linked_candidate = linked_file or linked_symlink
                     if linked_candidate is not None:
                         symlinks.append(linked_candidate)
-            elif child.is_dir():
+            elif stat.S_ISDIR(mode):
                 directories.append(child)
         except OSError as err:
             msg = f"Unable to inspect path while discovering skills: {child}"
             raise FilesystemSkillDiscoveryError(msg) from err
     return directories, symlinks
+
+
+def _links_to_directory(link: Path) -> bool:
+    try:
+        return stat.S_ISDIR(link.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as err:
+        if err.errno == errno.ELOOP:
+            return False
+        raise
 
 
 def relative_file_dir(*, root: Path, discovered_file: Path) -> str:

@@ -310,8 +310,9 @@ an acceptance check for a distinct behavior.
   snapshots, and the single-file API (AC2, AC4, AC7).
 - [Header adapter tests](../../tests/integration/features/skill_linter/) and
   [shared filesystem tests](../../tests/integration/adapters/outbound/) exercise
-  exact filename discovery, rejection of reserved catalog segments before header
-  parsing, and typed YAML failure handling in both validation APIs (AC1–AC3, AC7). The
+  exact filename discovery, failure when a directory entry cannot be inspected,
+  rejection of reserved catalog segments before header parsing, and typed YAML
+  failure handling in both validation APIs (AC1–AC3, AC7). The
   [CLI adapter tests](../../tests/unit/adapters/inbound/cli/test_adapter.py)
   cover error rendering and exit behavior, including an empty root (AC1, AC3).
 - The [publisher CLI tests](../../tests/integration/features/publisher/adapters/test_publish_cli.py)

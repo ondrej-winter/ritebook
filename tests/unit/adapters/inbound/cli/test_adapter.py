@@ -1213,6 +1213,25 @@ def test_add_index_translates_duplicate_name_errors() -> None:
     )
 
 
+def test_add_index_reports_malformed_url_without_raw_authority() -> None:
+    add_index = FakeAddIndex()
+    stderr = StringIO()
+
+    exit_code = run(
+        ["indexes", "add", "--source", "https://private-value\uff0fexample.invalid/skills.git"],
+        linter=FakeLinter(),
+        publisher=FakePublisher(),
+        add_index=add_index,
+        stdout=StringIO(),
+        stderr=stderr,
+    )
+
+    assert exit_code == 1
+    assert not add_index.commands
+    assert "Git URL" in stderr.getvalue()
+    assert "private-value" not in stderr.getvalue()
+
+
 def test_update_index_maps_arguments_to_application_command() -> None:
     update_index = FakeUpdateIndex(
         UpdateIndexResult(name="platform-skills", skill_count=14),
@@ -1435,7 +1454,15 @@ def test_list_indexes_prints_empty_registry_message() -> None:
     assert stdout.getvalue() == "No indexes registered\n"
 
 
-def test_list_indexes_redacts_url_user_info_defensively() -> None:
+@pytest.mark.parametrize(
+    ("source", "display"),
+    [
+        ("https://user:{secret}@example.com/company/skills.git", "https://example.com/company/skills.git"),
+        ("https://example.com/company/skills.git?token={secret}", "https://example.com/company/skills.git"),
+        ("https://[::1]:8443/company/skills.git#{secret}", "https://[::1]:8443/company/skills.git"),
+    ],
+)
+def test_list_indexes_redacts_credential_bearing_url_components(source: str, display: str) -> None:
     sentinel = "sentinel-secret"
     stdout = StringIO()
     result = ListIndexesResult(
@@ -1444,7 +1471,7 @@ def test_list_indexes_redacts_url_user_info_defensively() -> None:
                 name="company-skills",
                 published_name="company-skills",
                 source_type="git_url",
-                source=f"https://user:{sentinel}@example.com/company/skills.git",
+                source=source.format(secret=sentinel),
                 skill_count=2,
                 updated_at="2026-07-08T18:00:00Z",
             ),
@@ -1462,7 +1489,7 @@ def test_list_indexes_redacts_url_user_info_defensively() -> None:
 
     assert exit_code == 0
     assert sentinel not in stdout.getvalue()
-    assert stdout.getvalue().endswith("https://example.com/company/skills.git\n")
+    assert stdout.getvalue().endswith(f"{display}\n")
 
 
 def test_list_indexes_escapes_source_controls_without_forging_lines() -> None:
@@ -2187,6 +2214,7 @@ def test_sync_unmanaged_guidance_does_not_invent_contribution_baseline() -> None
         == 1
     )
     assert "--force destructively replaces all selected targets" in stderr.getvalue()
+    assert "establish a new installation baseline" in stderr.getvalue()
     assert "Review every current declaration" in stderr.getvalue()
     assert "contribute" not in stderr.getvalue()
 

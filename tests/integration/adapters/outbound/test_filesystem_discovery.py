@@ -1,9 +1,13 @@
 import sys
+from collections.abc import Callable
+from os import stat_result
 from pathlib import Path
+from re import escape
 
 import pytest
 
 from ritebook.adapters.outbound.filesystem import (
+    FilesystemSkillDiscoveryError,
     SkillFileReadError,
     SkillsRootNotDirectoryError,
     SkillsRootNotFoundError,
@@ -107,6 +111,36 @@ def test_discover_skill_files_rejects_non_directory_root(tmp_path: Path) -> None
         discover_named_files(file_root, file_name=SKILL_FILE_NAME)
 
 
+@pytest.mark.parametrize("entry_name", ["SKILL.md", "subdirectory"])
+def test_discovery_fails_when_it_cannot_classify_an_entry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entry_name: str,
+) -> None:
+    entry = tmp_path / entry_name
+    if entry_name == SKILL_FILE_NAME:
+        entry.touch()
+    else:
+        write_skill(entry / SKILL_FILE_NAME, "# Skill")
+    original_stat = Path.stat
+
+    def inaccessible_stat(path: Path, *, follow_symlinks: bool = True) -> stat_result:
+        if path == entry:
+            msg = "test metadata access denied"
+            raise PermissionError(msg)
+        return original_stat(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", inaccessible_stat)
+    # Python 3.14+ predicates suppress stat errors, interpreting them as False.
+    # Model that behavior on older Python versions too.
+    for predicate in ("is_symlink", "is_file", "is_dir"):
+        original_predicate = getattr(Path, predicate)
+        monkeypatch.setattr(Path, predicate, _suppress_os_errors(original_predicate))
+
+    with pytest.raises(FilesystemSkillDiscoveryError, match=escape(entry_name)):
+        discover_named_files(tmp_path, file_name=SKILL_FILE_NAME)
+
+
 def test_read_skill_file_text_reads_utf8_content(tmp_path: Path) -> None:
     skill_file = tmp_path / "SKILL.md"
     skill_file.write_text("# Dovednost\n", encoding="utf-8")
@@ -125,6 +159,16 @@ def test_read_skill_file_text_wraps_read_errors(tmp_path: Path) -> None:
 def write_skill(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
+
+
+def _suppress_os_errors(predicate: Callable[[Path], bool]) -> Callable[[Path], bool]:
+    def forgiving(path: Path) -> bool:
+        try:
+            return predicate(path)
+        except OSError:
+            return False
+
+    return forgiving
 
 
 def test_discover_named_file_candidates_reports_symlinked_skill_file(

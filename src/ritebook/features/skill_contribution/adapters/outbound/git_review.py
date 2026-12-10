@@ -86,8 +86,14 @@ class GitReviewAdapter:
                 root = Path(directory).resolve(strict=True)
                 repository = root / "repository"
                 repository.mkdir()
-                tip = _fetch_source(repository, first)
-                locked_catalog, _ = _catalog_at(repository, first.source_revision, expected_digest=first.index_digest)
+                try:
+                    tip = _fetch_source(repository, first)
+                    locked_catalog, _ = _catalog_at(
+                        repository, first.source_revision, expected_digest=first.index_digest
+                    )
+                except ContributionGitError as err:
+                    msg = f"could not verify the locked source for {first.requirement}: {err}"
+                    raise ContributionGitError(msg) from err
                 try:
                     upstream_catalog, upstream_digest = _catalog_at(repository, tip)
                     upstream = _UpstreamTip(tip, upstream_catalog, upstream_digest)

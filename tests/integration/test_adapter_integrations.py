@@ -369,9 +369,9 @@ target = "claude"
     )
 
     requirements = TomlRequirementsReader().read_requirements(str(requirements_file))
-    index = catalog.get_index("company-skills", str(registry_path))
-    assert index is not None
-    skills = catalog.read_skills(str(cached_index_path), index.index_digest)
+    with catalog.open_index("company-skills", str(registry_path)) as index:
+        assert index is not None
+        skills = catalog.read_skills(str(cached_index_path), index.index_digest)
 
     assert requirements.targets == {"claude": ".claude/skills"}
     assert requirements.skills[0].name == "company-skills/code-review"

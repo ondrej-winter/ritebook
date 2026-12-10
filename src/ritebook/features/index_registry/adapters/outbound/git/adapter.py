@@ -46,7 +46,7 @@ class GitSourceAdapter:
         """Prepare a source for add-index."""
         source_path = Path(source).expanduser()
         if source_path.exists():
-            return self._local_source(source_path)
+            return self._local_source(source_path.absolute())
         _require_safe_git_url(source)
         clone_path = _managed_clone_path(source, cache_root, registry_path)
         if clone_path.exists():
@@ -370,7 +370,11 @@ class GitSourceAdapter:
         return branch
 
     def _run(self, command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
-        result = self._runner(command)
+        try:
+            result = self._runner(command)
+        except OSError as err:
+            msg = "git source operation could not run"
+            raise IndexSourceError(msg) from err
         if result.returncode != 0:
             msg = "git source operation failed"
             raise IndexSourceError(msg)

@@ -53,10 +53,19 @@ from ritebook.features.skill_installation.adapters.outbound import (
     TomlRequirementsReader,
 )
 from ritebook.features.skill_installation.adapters.outbound.filesystem_installer.adapter import snapshot_installed_skill
-from ritebook.features.skill_installation.adapters.outbound.tree_digest import canonical_tree_digest
+from ritebook.features.skill_installation.adapters.outbound.toml_requirements.user_writer import (
+    TomlUserRequirementsWriter,
+)
+from ritebook.features.skill_installation.adapters.outbound.tree_digest import (
+    canonical_tree_digest,
+    inspect_tree_baseline,
+)
 from ritebook.features.skill_installation.application.use_cases import (
     InstallFromRequirements,
     InstallSkill,
+)
+from ritebook.features.skill_installation.application.use_cases.initialize_user_requirements import (
+    InitializeUserRequirements,
 )
 from ritebook.features.skill_installation.application.use_cases.reconcile_landed_skills import ReconcileLandedSkills
 from ritebook.features.skill_linter.adapters.outbound.filesystem import (
@@ -149,6 +158,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         selection=JsonContributionLockfileReader(),
         review=GitReviewAdapter(
             digest_tree=canonical_tree_digest,
+            inspect_baseline=inspect_tree_baseline,
             snapshot_tree=snapshot_installed_skill,
             validator=single_file_validator,
             clock=lambda: datetime.now(UTC),
@@ -166,6 +176,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         list_indexes=list_indexes,
         list_skills=list_skills,
         update_index=update_index,
+        initialize_user_requirements=InitializeUserRequirements(writer=TomlUserRequirementsWriter()),
         install_skill=install_skill,
         install_from_requirements=install_from_requirements,
         publish_skill_change=publish_skill_change,

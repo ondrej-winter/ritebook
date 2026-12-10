@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import sys
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 from ritebook.features.skill_installation.adapters.outbound import (
     FilesystemInstallationTransactionAdapter,
 )
+from ritebook.features.skill_installation.adapters.outbound.installation_transaction import adapter as transaction_io
+from ritebook.features.skill_installation.application.dtos import GeneratedStateFile
 from ritebook.features.skill_installation.application.errors import (
     InstallationBusyError,
 )
@@ -47,13 +52,52 @@ def main(arguments: list[str]) -> int:
             transaction.replace_tree(
                 staged_path=str(staged_path),
                 target_path=str(target_path),
-                expected_digest=transaction.tree_digest(str(target_path)),
+                expected_digest=transaction.tree_digest(str(target_path)) if target_path.is_dir() else None,
             )
             ready_path.write_text("ready\n", encoding="utf-8")
             time.sleep(60)
         return 0
+    if mode in {"interrupt-backup", "interrupt-cleanup"}:
+        _interrupt_state_transition(mode, lock_path, journal_path, rest)
+        return 2
     message = f"unsupported helper mode: {mode}"
     raise ValueError(message)
+
+
+def _interrupt_state_transition(mode: str, lock_path: str, journal_path: str, paths: list[str]) -> None:
+    target, staged, ownership = map(Path, paths)
+    create_backup = transaction_io.create_state_backup
+    remove_entry = transaction_io.remove_state_entry
+
+    def interrupt_backup(path: Path, content: bytes) -> None:
+        create_backup(path, content)
+        if mode == "interrupt-backup":
+            os._exit(25)
+
+    def interrupt_cleanup(path: Path, *, empty_directory: bool = False) -> None:
+        remove_entry(path, empty_directory=empty_directory)
+        if mode == "interrupt-cleanup" and path.name == "previous":
+            os._exit(25)
+
+    def fail_state_write(_path: Path, _content: bytes, *, private: bool) -> None:
+        del private
+        msg = "simulated state I/O failure"
+        raise OSError(msg)
+
+    with (
+        patch.object(transaction_io, "create_state_backup", interrupt_backup),
+        patch.object(transaction_io, "remove_state_entry", interrupt_cleanup),
+        FilesystemInstallationTransactionAdapter(state_writer=fail_state_write).open(
+            lock_path=lock_path, journal_path=journal_path, ownership_path=str(ownership)
+        ) as transaction,
+    ):
+        transaction.replace_tree(
+            staged_path=str(staged), target_path=str(target), expected_digest=transaction.tree_digest(str(target))
+        )
+        prior_digest = f"sha256:{hashlib.sha256(ownership.read_bytes()).hexdigest()}"
+        transaction.commit_state(
+            (GeneratedStateFile(str(ownership), b"new state", private=True, expected_digest=prior_digest),)
+        )
 
 
 if __name__ == "__main__":

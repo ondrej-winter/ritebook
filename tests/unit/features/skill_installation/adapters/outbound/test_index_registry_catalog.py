@@ -1,3 +1,6 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 import pytest
 
 from ritebook.features.index_registry.application.dtos import (
@@ -21,9 +24,15 @@ class FakeIndexRegistry:
     def __init__(self, entry: RegisteredIndex | None) -> None:
         self.entry = entry
         self.get_calls: list[tuple[str, str | None]] = []
+        self.registry_path: str | None = None
 
-    def get(self, name: str, registry_path: str | None) -> RegisteredIndex | None:
-        self.get_calls.append((name, registry_path))
+    @contextmanager
+    def read_transaction(self, registry_path: str | None) -> Iterator["FakeIndexRegistry"]:
+        self.registry_path = registry_path
+        yield self
+
+    def get(self, name: str) -> RegisteredIndex | None:
+        self.get_calls.append((name, self.registry_path))
         return self.entry
 
     def list(self, registry_path: str | None) -> tuple[RegisteredIndex, ...]:
@@ -58,48 +67,51 @@ def test_index_registry_catalog_maps_registered_index_to_installation_dto() -> N
         ),
     )
 
-    result = IndexRegistrySkillCatalogAdapter(
+    adapter = IndexRegistrySkillCatalogAdapter(
         registry=registry,
         index_reader=FakeCachedIndexReader(),
-    ).get_index("platform-skills", "/tmp/indexes.json")
-
-    assert result == RegisteredSkillIndex(
-        name="platform-skills",
-        source="git@example.com:company/skills.git",
-        source_type="git_url",
-        source_revision="a" * 40,
-        source_branch="refs/heads/main",
-        index_digest=f"sha256:{'b' * 64}",
-        source_cache_path="/cache/git/platform-skills",
-        cached_index_path="/cache/indexes/platform-skills/ritebook-index.json",
-        index_schema_version=1,
     )
+    with adapter.open_index("platform-skills", "/tmp/indexes.json") as result:
+        assert result == RegisteredSkillIndex(
+            name="platform-skills",
+            source="git@example.com:company/skills.git",
+            source_type="git_url",
+            source_revision="a" * 40,
+            source_branch="refs/heads/main",
+            index_digest=f"sha256:{'b' * 64}",
+            source_cache_path="/cache/git/platform-skills",
+            cached_index_path="/cache/indexes/platform-skills/ritebook-index.json",
+            index_schema_version=1,
+        )
     assert registry.get_calls == [("platform-skills", "/tmp/indexes.json")]
 
 
 def test_index_registry_catalog_returns_none_for_missing_index() -> None:
     registry = FakeIndexRegistry(None)
 
-    result = IndexRegistrySkillCatalogAdapter(
+    adapter = IndexRegistrySkillCatalogAdapter(
         registry=registry,
         index_reader=FakeCachedIndexReader(),
-    ).get_index("missing-skills", None)
-
-    assert result is None
+    )
+    with adapter.open_index("missing-skills", None) as result:
+        assert result is None
     assert registry.get_calls == [("missing-skills", None)]
 
 
 def test_index_registry_catalog_translates_registry_read_error() -> None:
     class MalformedRegistry(FakeIndexRegistry):
-        def get(self, name: str, registry_path: str | None) -> RegisteredIndex | None:
-            del name, registry_path
+        def get(self, name: str) -> RegisteredIndex | None:
+            del name
             msg = "Index registry contains invalid JSON."
             raise IndexRegistryPersistenceError(msg)
 
     adapter = IndexRegistrySkillCatalogAdapter(registry=MalformedRegistry(None), index_reader=FakeCachedIndexReader())
 
-    with pytest.raises(SkillSourceResolutionError, match="Index registry contains invalid JSON"):
-        adapter.get_index("platform-skills", "/tmp/indexes.json")
+    with (
+        pytest.raises(SkillSourceResolutionError, match="Index registry contains invalid JSON"),
+        adapter.open_index("platform-skills", "/tmp/indexes.json"),
+    ):
+        pytest.fail("invalid registry yielded a snapshot")
 
 
 def test_index_registry_catalog_maps_cached_skills_to_installation_dtos() -> None:

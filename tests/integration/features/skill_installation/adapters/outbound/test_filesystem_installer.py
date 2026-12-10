@@ -432,6 +432,17 @@ def test_filesystem_installer_tree_digest_is_stable_across_creation_order_and_mt
     assert adapter.tree_digest(str(first)) == adapter.tree_digest(str(second))
 
 
+def test_filesystem_installer_hashes_full_utf8_paths_in_lexical_order(tmp_path: Path) -> None:
+    tree = tmp_path.resolve()
+    (tree / "a").mkdir()
+    (tree / "a/z").touch()
+    (tree / "a.txt").touch()
+    # Independent v1 record vector: directory a, empty file a.txt, empty file a/z.
+    assert FilesystemSkillInstallerAdapter().tree_digest(str(tree)) == (
+        "sha256:00de988d708536ece5e899fa824744678d66113add27d931824760f53f100228"
+    )
+
+
 def test_filesystem_installer_tree_digest_changes_with_content_path_and_executable_bit(
     tmp_path: Path,
 ) -> None:

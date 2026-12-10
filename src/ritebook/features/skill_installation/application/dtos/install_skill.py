@@ -14,6 +14,8 @@ from ritebook.shared_kernel import (
     require_kebab_case_identifier,
 )
 from ritebook.shared_kernel.catalog_paths import validate_catalog_path
+from ritebook.shared_kernel.portable_paths import validate_portable_relative_posix_path
+from ritebook.shared_kernel.text_safety import require_portable_text
 
 if TYPE_CHECKING:
     from ritebook.features.index_registry.application.dtos import DeclaredIndex
@@ -316,6 +318,7 @@ class TargetInspection:
     canonical_target: str
     exists: bool
     installed_tree_digest: str | None = None
+    matches_recorded_baseline: bool = False
 
     def __post_init__(self) -> None:
         """Validate target inspection output."""
@@ -324,6 +327,9 @@ class TargetInspection:
             _require_index_digest(self.installed_tree_digest)
         if not self.exists and self.installed_tree_digest is not None:
             msg = "Missing targets must not report an installed tree digest."
+            raise ValueError(msg)
+        if self.matches_recorded_baseline and self.installed_tree_digest is None:
+            msg = "A baseline match requires a verified current tree digest."
             raise ValueError(msg)
 
 
@@ -386,9 +392,9 @@ class OwnedInstallation:
 
     def __post_init__(self) -> None:
         """Validate ownership and provenance metadata."""
-        SkillReference.parse(self.requirement)
-        require_index_name(self.index_name, field_name="Local alias")
-        require_kebab_case_identifier(self.skill_name, field_name="Skill name")
+        require_lock_skill_identity(
+            self.requirement, self.index_name, self.skill_name, self.skill_path, self.skill_file
+        )
         _require_non_empty(self.target, field_name="Portable target")
         _require_index_digest(self.target_id)
         _require_non_empty(self.canonical_target, field_name="Canonical target")
@@ -397,10 +403,9 @@ class OwnedInstallation:
         _require_source_revision(self.source_revision)
         require_canonical_git_branch(self.source_branch, field_name="Source branch")
         _require_index_digest(self.index_digest)
-        _require_non_empty(self.skill_path, field_name="Skill path")
-        _require_non_empty(self.skill_file, field_name="Skill file")
         _require_index_digest(self.installed_tree_digest)
-        _require_optional_non_empty(self.target_ref, field_name="Target reference")
+        if self.target_ref is not None:
+            require_target_nickname(self.target_ref)
         if self.index_schema_version != SCHEMA_VERSION:
             msg = f"unsupported index schema_version: {self.index_schema_version}"
             raise ValueError(msg)
@@ -422,6 +427,11 @@ class ReconciliationIssue:
         _require_non_empty(self.detail, field_name="Issue detail")
         if self.requirement is not None:
             SkillReference.parse(self.requirement)
+
+    def validate_lockfile_text(self) -> None:
+        """Require terminal-safe text when accepting or writing a persisted issue."""
+        require_portable_text(self.detail, field_name="Issue detail")
+        require_portable_text(self.target, field_name="Issue target")
 
 
 @dataclass(frozen=True)
@@ -466,6 +476,33 @@ class InstallFromRequirementsResult:
 def _require_optional_non_empty(value: str | None, *, field_name: str) -> None:
     if value is not None:
         _require_non_empty(value, field_name=field_name)
+
+
+def require_target_nickname(value: str) -> None:
+    """Validate a persisted requirements target nickname."""
+    if not TARGET_NICKNAME_PATTERN.fullmatch(value):
+        msg = "target_ref must be a valid target nickname."
+        raise ValueError(msg)
+
+
+def require_lock_skill_identity(
+    requirement: str, index_name: str, skill_name: str, skill_path: str, skill_file: str
+) -> None:
+    """Keep the qualified selector, source directory and header coherent across state readers."""
+    reference = SkillReference.parse(requirement)
+    require_index_name(index_name, field_name="Local alias")
+    require_kebab_case_identifier(skill_name, field_name="Skill name")
+    directory = validate_portable_relative_posix_path(skill_path, field_name="Skill path")
+    validate_portable_relative_posix_path(skill_file, field_name="Skill file")
+    selector = tuple(reference.skill_path.split("/"))
+    if (
+        reference.index_name != index_name
+        or reference.skill_name != skill_name
+        or directory.parts[-len(selector) :] != selector
+        or skill_file != f"{skill_path}/SKILL.md"
+    ):
+        msg = f"inconsistent lockfile identity for {reference.requirement}"
+        raise ValueError(msg)
 
 
 def _require_source_revision(value: str) -> None:

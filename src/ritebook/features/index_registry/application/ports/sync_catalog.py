@@ -19,8 +19,6 @@ if TYPE_CHECKING:
         SyncRegistryPaths,
     )
 
-    from .index_registry import IndexRegistryTransaction
-
 
 class SyncCatalogSession(Protocol):
     """Expose candidates without advancing their selected bindings."""
@@ -71,6 +69,3 @@ class SyncGitSourcePort(GitSourcePort, Protocol):
 
 class SyncIndexRegistryPort(IndexRegistryPort, Protocol):
     """Registry access including a locked, read-only snapshot."""
-
-    def read_transaction(self, registry_path: str | None) -> AbstractContextManager[IndexRegistryTransaction]:
-        """Hold an immutable snapshot while verifying its referenced cache."""

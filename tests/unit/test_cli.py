@@ -60,6 +60,7 @@ def test_main_wires_skill_contribution_with_existing_application_ports(
     assert isinstance(direct._transactions, FilesystemInstallationTransactionAdapter)  # noqa: SLF001
     assert set(captured_ports) == {
         "add_index",
+        "initialize_user_requirements",
         "install_from_requirements",
         "install_skill",
         "linter",

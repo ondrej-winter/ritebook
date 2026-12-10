@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 from ritebook.shared_kernel import require_canonical_git_branch, require_index_name
 from ritebook.shared_kernel.git_sources import require_portable_git_url
-from ritebook.shared_kernel.text_safety import require_portable_text
 
 if TYPE_CHECKING:
     from .index_registry import CachedSkillSummary, RegisteredIndex
@@ -32,10 +31,9 @@ class DeclaredIndex:
         if (self.branch.startswith("refs/") and not self.branch.startswith(prefix)) or short.startswith("-"):
             msg = "Declared index branch must name a Git branch, not another ref."
             raise ValueError(msg)
-        if any(part.startswith(".") for part in short.split("/")) or short == "@":
+        if short == "@":
             msg = "Declared index branch must be a valid Git branch name."
             raise ValueError(msg)
-        require_portable_text(short, field_name="Declared index branch")
         canonical = require_canonical_git_branch(f"{prefix}{short}", field_name="Declared index branch")
         object.__setattr__(self, "branch", canonical)
 

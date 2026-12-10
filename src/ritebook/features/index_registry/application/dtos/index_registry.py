@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
-from ritebook.shared_kernel import require_canonical_git_branch, require_index_name
+from ritebook.shared_kernel import parse_canonical_utc_timestamp, require_canonical_git_branch, require_index_name
 
 _GIT_OBJECT_ID_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _INDEX_DIGEST_PATTERN = re.compile(r"sha256:[0-9a-f]{64}\Z")
@@ -185,8 +185,8 @@ class RegisteredIndex:
         require_canonical_git_branch(self.source_branch, field_name="Source branch")
         _require_index_digest(self.index_digest)
         _require_non_empty(self.cached_index_path, field_name="Cached index path")
-        _require_non_empty(self.added_at, field_name="Added timestamp")
-        _require_non_empty(self.updated_at, field_name="Updated timestamp")
+        parse_canonical_utc_timestamp(self.added_at, field_name="Added timestamp")
+        parse_canonical_utc_timestamp(self.updated_at, field_name="Updated timestamp")
         if self.source_schema_version != 1:
             msg = f"unsupported index schema_version: {self.source_schema_version}"
             raise ValueError(msg)

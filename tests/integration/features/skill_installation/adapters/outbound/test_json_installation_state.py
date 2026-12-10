@@ -199,6 +199,15 @@ def test_json_installation_state_hashes_the_exact_bytes_it_parses(
         },
         {"target_id": f"sha256:{'e' * 64}"},
         {"source": "../local", "source_type": "local_git_repo"},
+        {"source_type": "svn"},
+        {"source": "not-a-git-locator"},
+        {"skill_file": "skills/code-review/README.md"},
+        {"skill_path": "other", "skill_file": "other/SKILL.md"},
+        {"index_name": "other"},
+        {"skill_name": "other"},
+        {"target_ref": 4},
+        {"target_ref": "not a nickname"},
+        {"target_ref": None},
         {"source_branch": None},
         {"unexpected": True},
     ],
@@ -286,6 +295,60 @@ def test_json_installation_state_rejects_ownership_without_source_branch(
 
     with pytest.raises(InstallationPersistenceError, match="malformed"):
         JsonInstallationStateAdapter().read_ownership(str(path))
+
+
+@pytest.mark.parametrize(
+    ("source_type", "source"),
+    [
+        ("git_url", "git@example.com:company/skills.git"),
+        ("local_git_repo", "/local/company skills"),
+        ("local_git_repo", "../company-skills"),
+    ],
+)
+def test_direct_ownership_reads_historical_bound_locators(tmp_path: Path, source_type: str, source: str) -> None:
+    record = _direct_owned_json()
+    path = tmp_path / "installations.json"
+    record.update(source_type=source_type, source=source)
+    path.write_text(json.dumps({"schema_version": 3, "installations": [record]}))
+    result = JsonInstallationStateAdapter().read_ownership(str(path))
+    assert result.entries[0].source_type == source_type
+    assert result.entries[0].source == source
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"target_id": f"sha256:{'e' * 64}"},
+        {"canonical_target": "relative/skill", "target_id": f"sha256:{hashlib.sha256(b'relative/skill').hexdigest()}"},
+        {
+            "canonical_target": "/project/a/../skill",
+            "target_id": f"sha256:{hashlib.sha256(b'/project/a/../skill').hexdigest()}",
+        },
+        {"source_type": "unknown"},
+    ],
+)
+def test_direct_ownership_rejects_invalid_identity_before_use(tmp_path: Path, change: dict[str, object]) -> None:
+    record = {**_direct_owned_json(), **change}
+    path = tmp_path / "installations.json"
+    original = json.dumps({"schema_version": 3, "installations": [record]}).encode()
+    path.write_bytes(original)
+    with pytest.raises(InstallationPersistenceError):
+        JsonInstallationStateAdapter().read_ownership(str(path))
+    assert path.read_bytes() == original
+
+
+def test_ownership_rejects_two_workflows_claiming_the_same_canonical_directory(tmp_path: Path) -> None:
+    path = tmp_path / "installations.json"
+    records = [_owned_json(), _direct_owned_json()]
+    path.write_text(json.dumps({"schema_version": 3, "installations": records}))
+    with pytest.raises(InstallationPersistenceError, match="duplicate targets"):
+        JsonInstallationStateAdapter().read_ownership(str(path))
+
+
+def _direct_owned_json() -> dict[str, object]:
+    entry = _owned_json()
+    canonical = str(entry["canonical_target"])
+    return {**entry, "workflow": "direct", "target_id": _bytes_digest(canonical.encode())}
 
 
 def _owned_json() -> dict[str, object]:

@@ -191,6 +191,9 @@ class FakeRegistry:
         finally:
             self._transaction_path = previous
 
+    def read_transaction(self, registry_path: str | None) -> AbstractContextManager["FakeRegistry"]:
+        return self.write_transaction(registry_path)
+
     def recovery_transaction(self, registry_path: str | None) -> AbstractContextManager["FakeRegistry"]:
         return self.write_transaction(registry_path)
 

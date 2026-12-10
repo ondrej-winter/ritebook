@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from ritebook.features.index_registry.application.ports import (
         CachedIndexReaderPort,
         IndexRegistryPort,
+        IndexRegistryTransaction,
     )
 
 
@@ -36,26 +37,21 @@ class ListSkills(ListSkillsPort):
 
     def execute(self, command: ListSkillsCommand) -> ListSkillsResult:
         """Return cached skills grouped by local index alias."""
-        entries = self._selected_entries(command)
-        return ListSkillsResult(
-            indexes=tuple(self._listed_index(entry) for entry in entries),
-        )
+        with self._registry.read_transaction(command.registry_path) as registry:
+            entries = self._selected_entries(registry, command)
+            return ListSkillsResult(indexes=tuple(self._listed_index(entry) for entry in entries))
 
     def _selected_entries(
         self,
+        registry: IndexRegistryTransaction,
         command: ListSkillsCommand,
     ) -> tuple[RegisteredIndex, ...]:
         if command.index_name is not None:
-            entry = self._registry.get(command.index_name, command.registry_path)
+            entry = registry.get(command.index_name)
             if entry is None:
                 raise UnknownIndexNameError(command.index_name)
             return (entry,)
-        return tuple(
-            sorted(
-                self._registry.list(command.registry_path),
-                key=lambda entry: entry.name,
-            ),
-        )
+        return registry.list()
 
     def _listed_index(self, entry: RegisteredIndex) -> ListedIndexSkills:
         return ListedIndexSkills(

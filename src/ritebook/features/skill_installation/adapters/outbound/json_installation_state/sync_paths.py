@@ -5,7 +5,11 @@ import stat
 from pathlib import Path, PurePosixPath
 
 from ritebook.adapters.outbound.filesystem.user_requirements import requirements_target_root, user_requirements_path
-from ritebook.features.skill_installation.application.dtos import SyncPaths, require_portable_manifest_reference
+from ritebook.features.skill_installation.application.dtos import (
+    SyncPaths,
+    require_portable_manifest_reference,
+    target_comparison_parts,
+)
 from ritebook.features.skill_installation.application.errors import RequirementsReadError
 
 
@@ -69,5 +73,4 @@ def _validate_user_files(manifest: Path, lockfile: Path) -> None:
 
 
 def _same_spelling(path: Path, other: Path) -> bool:
-    # Reserve case variants too, for case-insensitive filesystems.
-    return str(path).casefold() == str(other).casefold()
+    return target_comparison_parts(str(path)) == target_comparison_parts(str(other))

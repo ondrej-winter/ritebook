@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import tempfile
+import stat
 import time
 import uuid
 from contextlib import AbstractContextManager, contextmanager, suppress
@@ -16,22 +16,22 @@ from ritebook.features.skill_installation.adapters.outbound.safe_filesystem impo
     absolute_path,
     entry_metadata,
     open_verified_directory,
-    remove_entry,
-    remove_path,
     rename_entry,
     require_directory_identity,
     same_directory,
     sync_directory_descriptor,
 )
-from ritebook.features.skill_installation.adapters.outbound.tree_digest import (
-    canonical_tree_digest,
-    canonical_tree_digest_at,
-)
+from ritebook.features.skill_installation.adapters.outbound.tree_digest import canonical_tree_digest
 from ritebook.features.skill_installation.application.errors import (
     InstallationBusyError,
     InstallationPersistenceError,
     UnsafeInstallPathError,
 )
+
+from .journal import parse_journal
+from .state_files import create_state_backup, read_regular_file, remove_state_entry, write_regular_file
+from .target_evidence import TargetEvidence, evidence_path, inspect_tree
+from .target_recovery import recover_targets
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -52,22 +52,6 @@ except ImportError:  # pragma: no cover - POSIX is required by the current contr
     fcntl = None  # type: ignore[assignment]
 
 JOURNAL_SCHEMA_VERSION = 1
-JOURNAL_FIELDS = frozenset(
-    {
-        "schema_version",
-        "transaction_id",
-        "phase",
-        "transaction_root",
-        "mutations",
-        "state_files",
-    },
-)
-MUTATION_FIELDS = frozenset(
-    {"kind", "target_path", "backup_path", "had_prior"},
-)
-STATE_FILE_FIELDS = frozenset(
-    {"path", "backup_path", "had_prior", "candidate_digest", "private"},
-)
 
 
 class FilesystemInstallationTransactionAdapter:
@@ -84,16 +68,17 @@ class FilesystemInstallationTransactionAdapter:
             msg = "Installation lock timeout must not be negative."
             raise ValueError(msg)
         self._lock_timeout_seconds = lock_timeout_seconds
-        self._state_writer = state_writer or _write_state_file
+        self._state_writer = state_writer or write_regular_file
 
     def open(
         self,
         *,
         lock_path: str,
         journal_path: str,
+        ownership_path: str | None = None,
     ) -> AbstractContextManager[FilesystemInstallationTransaction]:
         """Acquire the operation lock, recover prior work, and open a transaction."""
-        return self._open(lock_path=lock_path, journal_path=journal_path)
+        return self._open(lock_path=lock_path, journal_path=journal_path, ownership_path=ownership_path)
 
     @contextmanager
     def _open(
@@ -101,19 +86,29 @@ class FilesystemInstallationTransactionAdapter:
         *,
         lock_path: str,
         journal_path: str,
+        ownership_path: str | None,
     ) -> Generator[FilesystemInstallationTransaction]:
+        lock_file = absolute_path(Path(lock_path))
+        journal = absolute_path(Path(journal_path))
+        ownership = absolute_path(Path(ownership_path)) if ownership_path is not None else None
+        if ownership is not None and (ownership in {lock_file, journal} or ownership.parent != journal.parent):
+            msg = "installation registry must be distinct from the operation lock and journal"
+            raise InstallationPersistenceError(msg)
         lock = _acquire_lock(
-            Path(lock_path),
+            lock_file,
             timeout_seconds=self._lock_timeout_seconds,
         )
-        journal = Path(journal_path)
         try:
             _recover_interrupted_transaction(
                 journal,
+                lock_path=lock_file,
+                ownership_path=ownership or journal.with_name("installations.json"),
                 state_writer=self._state_writer,
             )
             transaction = FilesystemInstallationTransaction(
                 journal_path=journal,
+                lock_path=lock_file,
+                ownership_path=ownership,
                 state_writer=self._state_writer,
             )
             try:
@@ -123,6 +118,9 @@ class FilesystemInstallationTransactionAdapter:
                 raise
             else:
                 transaction.finish()
+        except OSError as err:
+            msg = f"installation transaction I/O failed; inspect the installation state and journal at {journal}"
+            raise InstallationPersistenceError(msg) from err
         finally:
             _release_lock(lock)
 
@@ -130,14 +128,21 @@ class FilesystemInstallationTransactionAdapter:
 class FilesystemInstallationTransaction:
     """One locked set of target mutations and generated-state writes."""
 
-    def __init__(self, *, journal_path: Path, state_writer: StateWriter) -> None:
+    def __init__(
+        self, *, journal_path: Path, lock_path: Path, ownership_path: Path | None, state_writer: StateWriter
+    ) -> None:
         """Initialize an empty lazy journal."""
         self._journal_path = journal_path
+        self._lock_path = lock_path
+        self._ownership_path = ownership_path
         self._transaction_id = uuid.uuid4().hex
         self._transaction_root = journal_path.parent / "transactions" / self._transaction_id
         self._phase = "prepared"
         self._mutations: list[dict[str, object]] = []
+        self._applied_mutations: list[dict[str, object]] = []
+        self._evidence_count = 0
         self._state_files: list[dict[str, object]] = []
+        self._attempted_state_writes: list[dict[str, object]] = []
         self._verified_directories: dict[Path, int] = {}
         self._state_committed = False
         self._finished = False
@@ -157,7 +162,10 @@ class FilesystemInstallationTransaction:
         """Replace or create a target while retaining its prior tree for rollback."""
         staged = absolute_path(Path(staged_path))
         target = _require_safe_mutation_target(Path(target_path))
-        self.tree_digest(str(staged))
+        for reserved in (self._lock_path, self._journal_path, self._ownership_path, self._transaction_root.parent):
+            if reserved is not None and (reserved.is_relative_to(target) or target.is_relative_to(reserved)):
+                msg = "installation target overlaps the installer's state"
+                raise UnsafeInstallPathError(msg)
         with (
             open_verified_directory(
                 target.parent,
@@ -170,32 +178,13 @@ class FilesystemInstallationTransaction:
                 label=f"staging parent for {staged}",
             ) as staged_parent_fd,
         ):
-            canonical_tree_digest_at(
-                staged_parent_fd,
-                staged.name,
-                display_path=staged,
-            )
-            exists = entry_metadata(target_parent_fd, target.name) is not None
-            if expected_digest is None:
-                if exists:
-                    msg = f"target {target} exists without an expected tree digest"
-                    raise UnsafeInstallPathError(msg)
-            else:
-                if not exists:
-                    msg = f"inspected target is missing: {target}"
-                    raise InstallationPersistenceError(msg)
-                if (
-                    canonical_tree_digest_at(
-                        target_parent_fd,
-                        target.name,
-                        display_path=target,
-                    )
-                    != expected_digest
-                ):
-                    msg = f"installation target changed after inspection: {target}"
-                    raise InstallationPersistenceError(msg)
+            proof = _capture_evidence(target_parent_fd, target, staged_parent_fd, staged, expected_digest)
+            exists = proof.prior is not None
 
             backup = target.parent / (f".{target.name}.ritebook-{self._transaction_id}.previous")
+            if entry_metadata(target_parent_fd, backup.name) is not None:
+                msg = "installation backup already exists; inspect it before retrying"
+                raise InstallationPersistenceError(msg)
             mutation: dict[str, object] = {
                 "kind": "replace",
                 "target_path": str(target),
@@ -204,9 +193,18 @@ class FilesystemInstallationTransaction:
             }
             self._mutations.append(mutation)
             self._phase = "targets_applied"
+            self._remember_directory(target.parent, target_parent_fd)
             self._write_journal()
+            proof.persist(self._transaction_root, len(self._mutations) - 1, target)
+            self._evidence_count += 1
             require_directory_identity(target.parent, target_parent_fd)
             require_directory_identity(staged.parent, staged_parent_fd)
+            if (
+                inspect_tree(target_parent_fd, target) != proof.prior
+                or inspect_tree(staged_parent_fd, staged) != proof.candidate
+            ):
+                msg = "installation tree changed before placement"
+                raise InstallationPersistenceError(msg)
             try:
                 if exists:
                     rename_entry(
@@ -215,6 +213,7 @@ class FilesystemInstallationTransaction:
                         target_parent_fd,
                         backup.name,
                     )
+                    self._applied_mutations.append(mutation)
                     sync_directory_descriptor(target_parent_fd)
                 rename_entry(
                     staged_parent_fd,
@@ -222,12 +221,13 @@ class FilesystemInstallationTransaction:
                     target_parent_fd,
                     target.name,
                 )
+                if not exists:
+                    self._applied_mutations.append(mutation)
                 sync_directory_descriptor(target_parent_fd)
                 if not same_directory(staged_parent_fd, target_parent_fd):
                     sync_directory_descriptor(staged_parent_fd)
                 require_directory_identity(target.parent, target_parent_fd)
                 require_directory_identity(staged.parent, staged_parent_fd)
-                self._remember_directory(target.parent, target_parent_fd)
             except OSError as err:
                 msg = f"unable to replace installation target: {target}"
                 raise InstallationPersistenceError(msg) from err
@@ -238,13 +238,22 @@ class FilesystemInstallationTransaction:
             msg = "Generated installation state was already committed."
             raise InstallationPersistenceError(msg)
         self._verify_remembered_directories()
-        _require_expected_state(files)
-        self._prepare_state_backups(files)
-        self._write_journal()
         try:
-            for state_file in files:
+            self._prepare_state_backups(files)
+        except (OSError, UnsafeInstallPathError) as err:
+            msg = "unable to prepare generated installation state"
+            raise InstallationPersistenceError(msg) from err
+        try:
+            for state_file, record in zip(files, self._state_files, strict=True):
+                path = Path(cast("str", record["path"]))
+                backup = Path(cast("str", record["backup_path"]))
+                previous = read_regular_file(backup) if record["had_prior"] else None
+                if (record["had_prior"] and previous is None) or read_regular_file(path) != previous:
+                    msg = f"generated installation state changed concurrently: {path}"
+                    raise InstallationPersistenceError(msg)
+                self._attempted_state_writes.append(record)
                 self._state_writer(
-                    Path(state_file.path),
+                    path,
                     state_file.content,
                     private=state_file.private,
                 )
@@ -275,17 +284,21 @@ class FilesystemInstallationTransaction:
         if self._finished:
             return
         try:
+            self._verify_remembered_directories()
+            if self._attempted_state_writes:
+                recover_targets(self._transaction_root, self._applied_mutations, mode="inspect")
             _restore_state_files(
-                self._state_files,
+                self._attempted_state_writes,
                 state_writer=self._state_writer,
             )
-            _restore_mutations(self._mutations)
+            recover_targets(self._transaction_root, self._applied_mutations, mode="rollback")
+            if self._applied_mutations or self._state_files:
+                self._phase = "rolled_back"
+                self._write_journal()
             self._cleanup_artifacts()
         except (OSError, InstallationPersistenceError, UnsafeInstallPathError) as err:
-            msg = (
-                "installation rollback failed; recover using journal "
-                f"{self._journal_path} and transaction data {self._transaction_root}"
-            )
+            locations = _recovery_locations(self._journal_path, self._transaction_root, self._mutations)
+            msg = f"installation rollback failed; inspect {locations} for manual recovery"
             raise InstallationPersistenceError(msg) from err
         finally:
             self._close_verified_directories()
@@ -307,23 +320,36 @@ class FilesystemInstallationTransaction:
 
     def _prepare_state_backups(self, files: tuple[GeneratedStateFile, ...]) -> None:
         state_root = self._transaction_root / "state"
+        backups: list[tuple[Path, bytes]] = []
         for position, state_file in enumerate(files):
-            path = Path(state_file.path)
+            path = absolute_path(Path(state_file.path))
             backup = state_root / str(position) / "previous"
-            had_prior = path.exists()
-            if had_prior:
-                backup.parent.mkdir(parents=True, exist_ok=True)
-                backup.write_bytes(path.read_bytes())
-                _sync_file(backup)
+            previous = read_regular_file(path)
+            if state_file.expected_digest is not None and (
+                previous is None or _bytes_digest(previous) != state_file.expected_digest
+            ):
+                msg = f"generated installation state changed concurrently: {path}"
+                raise InstallationPersistenceError(msg)
+            if self._ownership_path is not None and state_file.expected_digest is None and previous is not None:
+                msg = f"generated installation state changed concurrently: {path}"
+                raise InstallationPersistenceError(msg)
+            if previous is not None:
+                backups.append((backup, previous))
             self._state_files.append(
                 {
                     "path": str(path),
                     "backup_path": str(backup),
-                    "had_prior": had_prior,
+                    "had_prior": previous is not None,
                     "candidate_digest": _bytes_digest(state_file.content),
                     "private": state_file.private,
                 },
             )
+        self._phase = "preparing_state"
+        self._write_journal()
+        for backup, previous in backups:
+            create_state_backup(backup, previous)
+        self._phase = "targets_applied" if self._mutations else "prepared"
+        self._write_journal()
 
     def _write_journal(self) -> None:
         document = {
@@ -334,21 +360,16 @@ class FilesystemInstallationTransaction:
             "mutations": self._mutations,
             "state_files": self._state_files,
         }
-        _atomic_write_bytes(
+        write_regular_file(
             self._journal_path,
             _json_bytes(document),
             private=True,
         )
 
     def _cleanup_artifacts(self) -> None:
-        for mutation in self._mutations:
-            remove_path(
-                Path(cast("str", mutation["backup_path"])),
-                missing_parent_ok=False,
-            )
-        remove_path(self._transaction_root)
-        self._journal_path.unlink(missing_ok=True)
-        _sync_directory(self._journal_path.parent)
+        recover_targets(self._transaction_root, self._applied_mutations, mode="finalize")
+        _remove_state_backups(self._transaction_root, self._state_files, self._evidence_count)
+        remove_state_entry(self._journal_path)
 
 
 def _acquire_lock(path: Path, *, timeout_seconds: float) -> IO[str]:
@@ -356,8 +377,14 @@ def _acquire_lock(path: Path, *, timeout_seconds: float) -> IO[str]:
         msg = "installation locking is unavailable on this platform"
         raise InstallationPersistenceError(msg)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        lock = path.open("a+", encoding="utf-8")
+        with open_verified_directory(path.parent, create=True, label="installation lock directory") as parent_fd:
+            flags = os.O_RDWR | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW
+            descriptor = os.open(path.name, flags, 0o600, dir_fd=parent_fd)
+            lock = os.fdopen(descriptor, "r+", encoding="utf-8")
+            if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+                lock.close()
+                msg = "installation lock must be a regular file"
+                raise InstallationPersistenceError(msg)
     except OSError as err:
         msg = f"installation lock cannot be opened: {path}"
         raise InstallationPersistenceError(msg) from err
@@ -388,81 +415,77 @@ def _release_lock(lock: IO[str]) -> None:
 
 
 def _recover_interrupted_transaction(
-    journal_path: Path,
-    *,
-    state_writer: StateWriter,
+    journal_path: Path, *, lock_path: Path, ownership_path: Path, state_writer: StateWriter
 ) -> None:
-    if not journal_path.exists():
-        return
-    document = _read_journal(journal_path)
+    try:
+        content = read_regular_file(journal_path, private_journal=True)
+        if content is None:
+            return
+        document = parse_journal(content, journal_path, lock_path=lock_path, ownership_path=ownership_path)
+    except (OSError, UnsafeInstallPathError) as err:
+        msg = f"installation recovery journal cannot be safely read; inspect {journal_path}"
+        raise InstallationPersistenceError(msg) from err
     state_files = cast("list[dict[str, object]]", document["state_files"])
     mutations = cast("list[dict[str, object]]", document["mutations"])
     transaction_root = Path(cast("str", document["transaction_root"]))
     try:
-        if state_files and _candidate_state_is_committed(state_files):
-            for mutation in mutations:
-                remove_path(
-                    Path(cast("str", mutation["backup_path"])),
-                    missing_parent_ok=False,
-                )
+        legacy_backup = _verified_unpublished_backup(transaction_root, ownership_path) if not state_files else None
+        if document["phase"] == "rolled_back":
+            _check_finished_rollback(mutations)
         else:
-            _restore_state_files(state_files, state_writer=state_writer)
-            _restore_mutations(mutations)
-        remove_path(transaction_root)
-        journal_path.unlink(missing_ok=True)
-        _sync_directory(journal_path.parent)
+            ready_states = [] if document["phase"] == "preparing_state" else state_files
+            committed = bool(ready_states) and _candidate_state_is_committed(ready_states)
+            if ready_states and not committed:
+                recover_targets(transaction_root, mutations, mode="inspect")
+                _restore_state_files(ready_states, state_writer=state_writer, ownership_path=ownership_path)
+            recover_targets(transaction_root, mutations, mode="finalize" if committed else "rollback")
+            if not committed:
+                document["phase"] = "rolled_back"
+                write_regular_file(journal_path, _json_bytes(document), private=True)
+        if legacy_backup is not None:
+            remove_state_entry(legacy_backup)
+            remove_state_entry(legacy_backup.parent, empty_directory=True)
+        _remove_state_backups(transaction_root, state_files, len(mutations))
+        remove_state_entry(journal_path)
     except (OSError, InstallationPersistenceError, UnsafeInstallPathError) as err:
-        msg = (
-            "interrupted installation recovery failed; recover using journal "
-            f"{journal_path} and transaction data {transaction_root}"
-        )
+        locations = _recovery_locations(journal_path, transaction_root, mutations)
+        msg = f"interrupted installation recovery failed; inspect {locations} for manual recovery"
         raise InstallationPersistenceError(msg) from err
 
 
-def _read_journal(path: Path) -> dict[str, object]:
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as err:
-        msg = f"installation transaction journal cannot be read: {path}"
-        raise InstallationPersistenceError(msg) from err
-    if not isinstance(payload, dict) or set(payload) != JOURNAL_FIELDS:
-        msg = f"installation transaction journal is malformed: {path}"
-        raise InstallationPersistenceError(msg)
-    document = cast("dict[str, object]", payload)
-    if document["schema_version"] != JOURNAL_SCHEMA_VERSION:
-        msg = f"installation transaction journal has unsupported schema: {path}"
-        raise InstallationPersistenceError(msg)
-    for field_name in ("transaction_id", "phase", "transaction_root"):
-        if not isinstance(document[field_name], str) or not document[field_name]:
-            msg = f"installation transaction journal is malformed: {path}"
-            raise InstallationPersistenceError(msg)
-    _validate_journal_entries(document.get("mutations"), MUTATION_FIELDS, path)
-    _validate_journal_entries(document.get("state_files"), STATE_FILE_FIELDS, path)
-    return document
+def _recovery_locations(journal: Path, root: Path, mutations: list[dict[str, object]]) -> str:
+    locations = [f"journal {journal}", f"transaction data {root}"]
+    for mutation in mutations:
+        locations.append(f"target {mutation['target_path']}")
+        if mutation["had_prior"]:
+            locations.append(f"previous tree {mutation['backup_path']}")
+    return ", ".join(locations)
 
 
-def _validate_journal_entries(
-    value: object,
-    required_fields: frozenset[str],
-    path: Path,
-) -> None:
-    if not isinstance(value, list):
-        msg = f"installation transaction journal is malformed: {path}"
+def _verified_unpublished_backup(root: Path, ownership: Path) -> Path:
+    # Older v1 writers could finish one original-state backup before publishing
+    # its record. Identical current bytes corroborate the derived backup.
+    backup = root / "state" / "0" / "previous"
+    saved = read_regular_file(backup)
+    if saved is not None and saved != read_regular_file(ownership):
+        msg = "unpublished ownership backup could not be verified; inspect the retained transaction data"
         raise InstallationPersistenceError(msg)
-    for entry in value:
-        if not isinstance(entry, dict) or set(entry) != required_fields:
-            msg = f"installation transaction journal is malformed: {path}"
-            raise InstallationPersistenceError(msg)
+    return backup
+
+
+def _check_finished_rollback(mutations: list[dict[str, object]]) -> None:
+    for mutation in mutations:
+        backup = Path(cast("str", mutation["backup_path"]))
+        with open_verified_directory(backup.parent, create=False, label="installation backup directory") as parent_fd:
+            if entry_metadata(parent_fd, backup.name) is not None:
+                msg = f"rollback still has a previous target tree at {backup}; inspect the retained journal"
+                raise InstallationPersistenceError(msg)
 
 
 def _candidate_state_is_committed(state_files: list[dict[str, object]]) -> bool:
     for state_file in state_files:
-        path = Path(cast("str", state_file["path"]))
-        try:
-            content = path.read_bytes()
-        except OSError:
-            return False
-        if _bytes_digest(content) != state_file["candidate_digest"]:
+        content = read_regular_file(Path(cast("str", state_file["path"])))
+        if content is None or _bytes_digest(content) != state_file["candidate_digest"]:
             return False
     return True
 
@@ -471,69 +494,43 @@ def _restore_state_files(
     state_files: list[dict[str, object]],
     *,
     state_writer: StateWriter,
+    ownership_path: Path | None = None,
 ) -> None:
     for state_file in reversed(state_files):
         path = Path(cast("str", state_file["path"]))
         backup = Path(cast("str", state_file["backup_path"]))
-        if state_file["had_prior"] is True:
-            state_writer(
-                path,
-                backup.read_bytes(),
-                private=state_file["private"] is True,
-            )
+        current = read_regular_file(path)
+        previous = read_regular_file(backup) if state_file["had_prior"] else None
+        if state_file["had_prior"] and previous is None:
+            msg = "prior installation state backup is missing"
+            raise InstallationPersistenceError(msg)
+        if current == previous:
+            continue
+        # Alternate registry filenames can share this lock. Atomic direct-install
+        # state is either already committed or still its prior bytes. Never
+        # rewrite another selected registry during recovery.
+        if ownership_path is not None and path != ownership_path:
+            msg = "installation recovery requires the original --installation-registry-path"
+            raise InstallationPersistenceError(msg)
+        if current is None or _bytes_digest(current) != state_file["candidate_digest"]:
+            msg = "installation state changed independently; retaining recovery data for inspection"
+            raise InstallationPersistenceError(msg)
+        if previous is not None:
+            state_writer(path, previous, private=state_file["private"] is True)
         else:
-            with suppress(NotADirectoryError):
-                path.unlink(missing_ok=True)
-            _sync_directory(path.parent)
+            remove_state_entry(path)
 
 
-def _restore_mutations(mutations: list[dict[str, object]]) -> None:
-    for mutation in reversed(mutations):
-        target = _require_safe_mutation_target(
-            Path(cast("str", mutation["target_path"])),
-        )
-        backup = absolute_path(Path(cast("str", mutation["backup_path"])))
-        if mutation["had_prior"] is True:
-            _restore_prior_target(target=target, backup=backup)
-        else:
-            remove_path(target, missing_parent_ok=False)
-
-
-def _restore_prior_target(*, target: Path, backup: Path) -> None:
-    with (
-        open_verified_directory(
-            target.parent,
-            create=False,
-            label=f"target parent for {target}",
-        ) as target_parent_fd,
-        open_verified_directory(
-            backup.parent,
-            create=False,
-            label=f"backup parent for {backup}",
-        ) as backup_parent_fd,
-    ):
-        backup_metadata = entry_metadata(backup_parent_fd, backup.name)
-        target_metadata = entry_metadata(target_parent_fd, target.name)
-        if backup_metadata is None:
-            if target_metadata is None:
-                msg = f"prior installation backup is missing: {backup}"
-                raise InstallationPersistenceError(msg)
-            return
-
-        require_directory_identity(target.parent, target_parent_fd)
-        require_directory_identity(backup.parent, backup_parent_fd)
-        if target_metadata is not None:
-            remove_entry(target_parent_fd, target.name, target_metadata)
-            sync_directory_descriptor(target_parent_fd)
-        rename_entry(
-            backup_parent_fd,
-            backup.name,
-            target_parent_fd,
-            target.name,
-        )
-        sync_directory_descriptor(target_parent_fd)
-        if not same_directory(backup_parent_fd, target_parent_fd):
-            sync_directory_descriptor(backup_parent_fd)
+def _remove_state_backups(root: Path, state_files: list[dict[str, object]], evidence_count: int) -> None:
+    for state_file in state_files:
+        backup = Path(cast("str", state_file["backup_path"]))
+        remove_state_entry(backup)
+        remove_state_entry(backup.parent, empty_directory=True)
+    remove_state_entry(root / "state", empty_directory=True)
+    for position in range(evidence_count):
+        remove_state_entry(evidence_path(root, position))
+    remove_state_entry(root / "targets", empty_directory=True)
+    remove_state_entry(root, empty_directory=True)
 
 
 def _require_safe_mutation_target(target: Path) -> Path:
@@ -544,29 +541,21 @@ def _require_safe_mutation_target(target: Path) -> Path:
     return absolute
 
 
-def _atomic_write_bytes(path: Path, content: bytes, *, private: bool) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        dir=path.parent,
-        prefix=f".{path.name}.",
-    )
-    temporary_path = Path(temporary_name)
-    try:
-        with os.fdopen(descriptor, "wb") as file:
-            file.write(content)
-            file.flush()
-            os.fsync(file.fileno())
-        if private:
-            temporary_path.chmod(0o600)
-        temporary_path.replace(path)
-        _sync_directory(path.parent)
-    except BaseException:
-        temporary_path.unlink(missing_ok=True)
-        raise
-
-
-def _write_state_file(path: Path, content: bytes, *, private: bool) -> None:
-    _atomic_write_bytes(path, content, private=private)
+def _capture_evidence(
+    target_fd: int, target: Path, staged_fd: int, staged: Path, expected_digest: str | None
+) -> TargetEvidence:
+    candidate = inspect_tree(staged_fd, staged)
+    if candidate is None:
+        msg = "staged installation tree is missing"
+        raise InstallationPersistenceError(msg)
+    prior = inspect_tree(target_fd, target)
+    if prior is not None and expected_digest is None:
+        msg = f"target {target} exists without an expected tree digest"
+        raise UnsafeInstallPathError(msg)
+    if (prior.digest if prior is not None else None) != expected_digest:
+        msg = f"installation target changed after inspection: {target}"
+        raise InstallationPersistenceError(msg)
+    return TargetEvidence(candidate, prior)
 
 
 def _json_bytes(document: Mapping[str, object]) -> bytes:
@@ -575,36 +564,3 @@ def _json_bytes(document: Mapping[str, object]) -> bytes:
 
 def _bytes_digest(content: bytes) -> str:
     return f"sha256:{hashlib.sha256(content).hexdigest()}"
-
-
-def _require_expected_state(files: tuple[GeneratedStateFile, ...]) -> None:
-    for state_file in files:
-        if state_file.expected_digest is None:
-            continue
-        path = Path(state_file.path)
-        try:
-            current = path.read_bytes()
-        except OSError as err:
-            msg = f"generated installation state changed concurrently: {path}"
-            raise InstallationPersistenceError(msg) from err
-        if _bytes_digest(current) != state_file.expected_digest:
-            msg = f"generated installation state changed concurrently: {path}"
-            raise InstallationPersistenceError(msg)
-
-
-def _sync_file(path: Path) -> None:
-    with path.open("rb") as file:
-        os.fsync(file.fileno())
-    _sync_directory(path.parent)
-
-
-def _sync_directory(path: Path) -> None:
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    try:
-        descriptor = os.open(path, flags)
-    except OSError:
-        return
-    try:
-        sync_directory_descriptor(descriptor)
-    finally:
-        os.close(descriptor)

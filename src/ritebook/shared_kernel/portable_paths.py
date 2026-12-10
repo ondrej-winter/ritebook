@@ -12,10 +12,12 @@ WINDOWS_RESERVED_NAMES = frozenset(
     {
         "aux",
         "con",
+        "conin$",
+        "conout$",
         "nul",
         "prn",
-        *(f"com{number}" for number in range(1, 10)),
-        *(f"lpt{number}" for number in range(1, 10)),
+        *(f"com{number}" for number in "123456789¹²³"),
+        *(f"lpt{number}" for number in "123456789¹²³"),
     },
 )
 
@@ -91,5 +93,5 @@ def _is_portable_segment(segment: str) -> bool:
         return False
     if any(character in WINDOWS_FORBIDDEN_CHARACTERS for character in segment):
         return False
-    base_name = segment.split(".", maxsplit=1)[0].casefold()
+    base_name = segment.partition(".")[0].rstrip(" ").casefold()
     return base_name not in WINDOWS_RESERVED_NAMES

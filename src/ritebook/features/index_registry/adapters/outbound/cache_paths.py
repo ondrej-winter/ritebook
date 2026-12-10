@@ -19,7 +19,7 @@ def registry_cache_root(cache_root: str | None, registry_path: str | None) -> Pa
     registry_digest = hashlib.sha256(
         str(canonical_registry_path(registry_path)).encode("utf-8"),
     ).hexdigest()
-    return Path(cache_root or DEFAULT_CACHE_ROOT).expanduser() / "registries" / registry_digest
+    return Path(cache_root or DEFAULT_CACHE_ROOT).expanduser().absolute() / "registries" / registry_digest
 
 
 def is_symlink_free_under_home(path: Path) -> bool:

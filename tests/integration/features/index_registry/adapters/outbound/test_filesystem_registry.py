@@ -112,6 +112,56 @@ def test_recovery_does_not_relax_malformed_current_schema(tmp_path: Path) -> Non
     assert path.read_bytes() == original
 
 
+def test_current_registry_rejects_duplicate_aliases_before_opening_a_writer(tmp_path: Path) -> None:
+    path = tmp_path / "indexes.json"
+    registry = FilesystemIndexRegistry()
+    registry.upsert(entry(), str(path))
+    payload = json.loads(path.read_bytes())
+    payload["indexes"].append({**payload["indexes"][0], "skill_count": 2})
+    original = json.dumps(payload).encode()
+    path.write_bytes(original)
+    with (
+        pytest.raises(IndexRegistryPersistenceError, match="duplicate aliases"),
+        registry.recovery_transaction(str(path)),
+    ):
+        pytest.fail("duplicate aliases opened a registry transaction")
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"source_type": "local_git_repo", "source": "checkout", "source_cache_path": None},
+        {"source_cache_path": "cache/git/clone"},
+        {"cached_index_path": "cache/index.json"},
+    ],
+)
+def test_registry_refuses_ambiguous_stored_paths(tmp_path: Path, change: dict[str, object]) -> None:
+    path = tmp_path / "indexes.json"
+    registry = FilesystemIndexRegistry()
+    registry.upsert(entry(), str(path))
+    payload = json.loads(path.read_bytes())
+    payload["indexes"][0].update(change)
+    original = json.dumps(payload).encode()
+    path.write_bytes(original)
+    with pytest.raises(IndexRegistryPersistenceError, match="absolute"):
+        registry.list(str(path))
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("field", ["added_at", "updated_at"])
+def test_registry_refuses_malformed_timestamps_without_echoing_input(tmp_path: Path, field: str) -> None:
+    path = tmp_path / "indexes.json"
+    registry = FilesystemIndexRegistry()
+    registry.upsert(entry(), str(path))
+    payload = json.loads(path.read_bytes())
+    payload["indexes"][0][field] = "2026-07-08T18:00:00Z\nuntrusted-timestamp-value"
+    path.write_text(json.dumps(payload))
+    with pytest.raises(IndexRegistryPersistenceError) as error:
+        registry.list(str(path))
+    assert "untrusted-timestamp-value" not in str(error.value)
+
+
 def test_recovery_ignores_all_legacy_fields_except_source_registration(tmp_path: Path) -> None:
     path = tmp_path / "indexes.json"
     registry = FilesystemIndexRegistry()

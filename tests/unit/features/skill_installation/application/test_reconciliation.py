@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -942,15 +942,16 @@ class _Catalog:
         self.skills_by_index = skills_by_index or {}
         self.order = order
 
-    def get_index(
+    @contextmanager
+    def open_index(
         self,
         name: str,
         registry_path: str | None,
-    ) -> RegisteredSkillIndex | None:
+    ) -> Iterator[RegisteredSkillIndex | None]:
         del registry_path
         if self.order is not None:
             self.order.append("get")
-        return self.indexes.get(name)
+        yield self.indexes.get(name)
 
     def read_skills(
         self,
@@ -1036,8 +1037,12 @@ class _Installer:
             canonical_target=str(Path(target).resolve(strict=False)),
         )
 
-    def inspect_target(self, target: PlannedInstallTarget) -> TargetInspection:
-        return self.inspections[target.canonical_target]
+    def inspect_target(self, target: PlannedInstallTarget, *, recorded_digest: str | None = None) -> TargetInspection:
+        result = self.inspections[target.canonical_target]
+        return replace(
+            result,
+            matches_recorded_baseline=recorded_digest is not None and result.installed_tree_digest == recorded_digest,
+        )
 
     def stage(
         self,
@@ -1199,8 +1204,8 @@ class _Transactions:
         self.transaction = _Transaction()
 
     @contextmanager
-    def open(self, *, lock_path: str, journal_path: str) -> Iterator[_Transaction]:
-        del lock_path, journal_path
+    def open(self, *, lock_path: str, journal_path: str, ownership_path: str | None = None) -> Iterator[_Transaction]:
+        del lock_path, journal_path, ownership_path
         yield self.transaction
 
 
@@ -1229,10 +1234,10 @@ class _SyncCatalog:
             self._refresher.refresh(alias, command.registry_path)
         catalogs = []
         for alias in aliases:
-            entry = self._catalog.get_index(alias, command.registry_path)
-            if entry is not None:
-                skills = self._catalog.read_skills(entry.cached_index_path, entry.index_digest)
-                catalogs.append(SyncCatalog(entry, skills))
+            with self._catalog.open_index(alias, command.registry_path) as entry:
+                if entry is not None:
+                    skills = self._catalog.read_skills(entry.cached_index_path, entry.index_digest)
+                    catalogs.append(SyncCatalog(entry, skills))
         yield _SyncSelection(tuple(catalogs))
 
 

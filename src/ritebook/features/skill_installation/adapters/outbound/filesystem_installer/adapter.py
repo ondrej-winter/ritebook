@@ -21,6 +21,7 @@ from ritebook.features.skill_installation.adapters.outbound.safe_filesystem impo
 from ritebook.features.skill_installation.adapters.outbound.tree_digest import (
     canonical_tree_digest,
     canonical_tree_digest_at,
+    inspect_tree_baseline,
 )
 from ritebook.features.skill_installation.application.dtos import (
     PlannedInstallTarget,
@@ -54,7 +55,7 @@ class FilesystemSkillInstallerAdapter:
         """Return a canonical digest for one symlink-free regular file tree."""
         return canonical_tree_digest(Path(target).expanduser())
 
-    def inspect_target(self, target: PlannedInstallTarget) -> TargetInspection:
+    def inspect_target(self, target: PlannedInstallTarget, *, recorded_digest: str | None = None) -> TargetInspection:
         """Inspect one planned target without following symlinks or mutating it."""
         target_path = _safe_target_path(target.canonical_target)
         if not (target_path.exists() or target_path.is_symlink()):
@@ -65,11 +66,14 @@ class FilesystemSkillInstallerAdapter:
         if target_path.is_symlink():
             msg = f"target {target.requested_target} is a symlink and is unsafe"
             raise UnsafeInstallPathError(msg)
-        digest = canonical_tree_digest(target_path) if target_path.is_dir() else None
+        if not target_path.is_dir():
+            return TargetInspection(canonical_target=str(target_path), exists=True)
+        digest, matches = inspect_tree_baseline(target_path, recorded_digest)
         return TargetInspection(
             canonical_target=str(target_path),
             exists=True,
             installed_tree_digest=digest,
+            matches_recorded_baseline=matches,
         )
 
     def stage(

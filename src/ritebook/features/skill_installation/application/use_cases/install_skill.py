@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
+from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
 from ritebook.features.skill_installation.application.dtos import (
@@ -11,6 +11,7 @@ from ritebook.features.skill_installation.application.dtos import (
     InstallSkillResult,
     OwnedInstallation,
     SkillReference,
+    direct_target_id,
 )
 from ritebook.features.skill_installation.application.errors import (
     CommittedSkillMetadataMismatchError,
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
         PlannedInstallTarget,
         ResolvedSkillSource,
         StagedSkillTree,
+        TargetInspection,
     )
     from ritebook.features.skill_installation.application.ports import (
         CommittedSkillValidatorPort,
@@ -76,33 +78,31 @@ class InstallSkill(InstallSkillPort):
         with self._transactions.open(
             lock_path=paths.lock_path,
             journal_path=paths.journal_path,
+            ownership_path=paths.ownership_path,
         ) as transaction:
             ownership_snapshot = self._state.read_ownership(paths.ownership_path)
             ownership = ownership_snapshot.entries
-            index = self._catalog.get_index(reference.index_name, command.registry_path)
-            if index is None:
-                raise UnknownInstallIndexError(reference.index_name)
-
-            with self._source_resolver.open_source(index) as source:
-                skill = _find_skill(
-                    reference,
-                    self._catalog.read_skills(
-                        index.cached_index_path,
-                        index.index_digest,
-                    ),
-                )
-                self._source_resolver.materialize_skill(index, source, skill)
+            with ExitStack() as source_scope:
+                with self._catalog.open_index(reference.index_name, command.registry_path) as index:
+                    if index is None:
+                        raise UnknownInstallIndexError(reference.index_name)
+                    source = source_scope.enter_context(self._source_resolver.open_source(index))
+                    skill = _find_skill(
+                        reference, self._catalog.read_skills(index.cached_index_path, index.index_digest)
+                    )
+                    self._source_resolver.materialize_skill(index, source, skill)
                 _validate_committed_metadata(
                     skill,
                     self._committed_skill_validator.validate(source, skill),
                 )
                 planned_target = self._installer.plan_target(command.target)
-                inspection = self._installer.inspect_target(planned_target)
                 owner = _owner_for_target(ownership, planned_target.canonical_target)
+                inspection = self._installer.inspect_target(
+                    planned_target, recorded_digest=owner.installed_tree_digest if owner and not command.force else None
+                )
                 expected_digest = _replacement_digest(
                     target=command.target,
-                    exists=inspection.exists,
-                    current_digest=inspection.installed_tree_digest,
+                    inspection=inspection,
                     owner=owner,
                     force=command.force,
                 )
@@ -184,18 +184,17 @@ def _owner_for_target(
 def _replacement_digest(
     *,
     target: str,
-    exists: bool,
-    current_digest: str | None,
+    inspection: TargetInspection,
     owner: OwnedInstallation | None,
     force: bool,
 ) -> str | None:
-    if not exists:
+    if not inspection.exists:
         return None
     if force:
-        return current_digest
+        return inspection.installed_tree_digest
     if owner is None:
         raise UnmanagedInstallTargetError(target)
-    if current_digest != owner.installed_tree_digest:
+    if not inspection.matches_recorded_baseline:
         raise LocallyModifiedInstallTargetError(target)
     raise ExistingInstallTargetError(target)
 
@@ -214,7 +213,7 @@ def _owned_entry(
         index_name=reference.index_name,
         skill_name=reference.skill_name,
         target=target.requested_target,
-        target_id=_target_id(target.canonical_target),
+        target_id=direct_target_id(target.canonical_target),
         canonical_target=target.canonical_target,
         source=source.source,
         source_type=source.source_type,
@@ -230,7 +229,3 @@ def _owned_entry(
         installed_tree_digest=staged.installed_tree_digest,
         status=InstallationStatus.MATERIALIZED,
     )
-
-
-def _target_id(value: str) -> str:
-    return f"sha256:{hashlib.sha256(value.encode()).hexdigest()}"

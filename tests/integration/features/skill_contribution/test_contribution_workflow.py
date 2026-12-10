@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from tests.contribution_git import committed_blob
 from tests.integration.conftest import GitRepository, run_git
 from tests.integration.sync_support import REFERENCE, create_sync_project
 
@@ -165,6 +166,73 @@ def test_mode_only_difference_is_not_already_upstream(tmp_path: Path, git_reposi
     assert project.lockfile.read_bytes() == baseline
     checkout = _checkout(result.stdout)
     assert run_git(checkout, "ls-tree", "HEAD", "skills/code-review/guide.md").stdout.startswith("100755 ")
+
+
+def test_review_commit_retains_raw_files_and_deletions_under_git_attributes(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    root = tmp_path.resolve()
+    project = create_sync_project(root, git_repository)
+    (project.upstream.path / ".gitattributes").write_text("*.txt text eol=lf ident\nritebook-index.json ident\n")
+    project.upstream.commit_all("Set repository attributes")
+    assert project.sync().returncode == 0
+    header = project.target / "SKILL.md"
+    header.write_text(header.read_text().replace("Helps review changes.", '"Reviews $Id: local edits $ carefully."'))
+    (project.target / "guide.md").unlink()
+    notes = project.target / "line\tbreak.txt"
+    notes.write_bytes(b"edited $Id: installed copy $\r\n")
+    notes.chmod(0o755)
+    project.environment.update(GIT_CONFIG_COUNT="3", GIT_CONFIG_KEY_2="core.filemode", GIT_CONFIG_VALUE_2="false")
+
+    result = project.cli(
+        "skills",
+        "contribute",
+        REFERENCE,
+        "--lockfile",
+        str(project.lockfile),
+        "--file",
+        str(project.requirements),
+        "--contribution-root",
+        str(root / "reviews"),
+    )
+
+    assert result.returncode == 0, result.stderr
+    checkout = _checkout(result.stdout)
+    notes_path = f"skills/code-review/{notes.name}"
+    assert committed_blob(checkout, notes_path) == notes.read_bytes()
+    assert run_git(checkout, "ls-tree", "HEAD", notes_path).stdout.startswith("100755 ")
+    assert not run_git(checkout, "ls-tree", "HEAD", "skills/code-review/guide.md").stdout
+    assert committed_blob(checkout, "ritebook-index.json") == (checkout / "ritebook-index.json").read_bytes()
+
+
+def test_review_rejects_empty_directories_before_committing_or_updating_lockfile(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    root = tmp_path.resolve()
+    project = create_sync_project(root, git_repository)
+    assert project.sync().returncode == 0
+    (project.target / "empty").mkdir()
+    baseline = project.lockfile.read_bytes()
+    reviews = root / "reviews"
+    result = project.cli(
+        "skills",
+        "contribute",
+        REFERENCE,
+        "--lockfile",
+        str(project.lockfile),
+        "--file",
+        str(project.requirements),
+        "--contribution-root",
+        str(reviews),
+    )
+
+    assert result.returncode == 1
+    assert "empty director" in result.stderr
+    assert REFERENCE in result.stderr
+    assert project.lockfile.read_bytes() == baseline
+    for checkout in reviews.glob("*/review-*"):
+        revision = json.loads(baseline)["skills"][0]["source_revision"]
+        assert run_git(checkout, "rev-parse", "HEAD").stdout.strip() == revision
 
 
 def test_contribution_rejects_symlinked_review_root_without_writing_through_it(

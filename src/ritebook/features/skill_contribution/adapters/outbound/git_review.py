@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import shlex
 import shutil
-import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -16,6 +14,9 @@ from tempfile import TemporaryDirectory, mkdtemp
 from typing import TYPE_CHECKING
 
 from ritebook.adapters.outbound.git.tracked_tree import GitTrackedTreeError, export_tracked_tree
+from ritebook.features.skill_contribution.adapters.outbound.review_git_commands import git_output as _git
+from ritebook.features.skill_contribution.adapters.outbound.review_git_commands import run_git as _run_git
+from ritebook.features.skill_contribution.adapters.outbound.review_staging import stage_review_files
 from ritebook.features.skill_contribution.application.dtos import (
     ContributionSkillReference,
     ContributionWorkspace,
@@ -60,12 +61,14 @@ class GitReviewAdapter:
         self,
         *,
         digest_tree: Callable[[Path], str],
+        inspect_baseline: Callable[[Path, str | None], tuple[str, bool]],
         snapshot_tree: Callable[[Path, Path], str],
         validator: ValidateSkillFilePort,
         clock: Callable[[], datetime],
     ) -> None:
         """Bind installation tree identity, the single-file API, and a UTC clock."""
         self._digest_tree = digest_tree
+        self._inspect_baseline = inspect_baseline
         self._snapshot_tree = snapshot_tree
         self._validator = validator
         self._clock = clock
@@ -93,11 +96,13 @@ class GitReviewAdapter:
                     try:
                         local_path = root / f"installed-{position}"
                         local_path.mkdir()
-                        local_digest = self._inspect_entry(repository, root, local_path, entry, locked_catalog)
+                        baseline_digest, local_digest = self._inspect_entry(
+                            repository, root, local_path, entry, locked_catalog
+                        )
                     except (GitTrackedTreeError, SkillInstallationError, OSError) as err:
                         msg = f"could not safely verify the installed tree and locked baseline for {entry.requirement}"
                         raise UnsafeContributionPathError(msg) from err
-                    if local_digest == entry.installed_tree_digest:
+                    if local_digest == baseline_digest:
                         unchanged.append(entry.requirement)
                         continue
                     match = self._landed_match(repository, entry, local_digest, upstream)
@@ -117,7 +122,7 @@ class GitReviewAdapter:
         local_path: Path,
         entry: ContributionLockfileEntry,
         locked_catalog: SchemaV1Catalog,
-    ) -> str:
+    ) -> tuple[str, str]:
         skill = _catalog_skill(locked_catalog, entry)
         if skill is None or _repository_paths(locked_catalog, skill) != (entry.skill_path, entry.skill_file):
             msg = f"locked catalog entry does not match the recorded paths for {entry.requirement}; reinstall the skill"
@@ -125,7 +130,8 @@ class GitReviewAdapter:
         with TemporaryDirectory(dir=scratch) as locked_directory:
             tree = Path(locked_directory)
             export_tracked_tree(repository, entry.source_revision, tree, tree_path=entry.skill_path)
-            if self._digest_tree(tree) != entry.installed_tree_digest:
+            baseline_digest, verified = self._inspect_baseline(tree, entry.installed_tree_digest)
+            if not verified:
                 msg = (
                     f"locked skill tree does not match the recorded baseline for {entry.requirement}; "
                     "reinstall the skill"
@@ -139,7 +145,7 @@ class GitReviewAdapter:
         if any(local_path.rglob(".git")):
             msg = f"installed skill tree for {entry.requirement} contains Git metadata"
             raise UnsafeContributionPathError(msg)
-        return digest
+        return baseline_digest, digest
 
     def _landed_match(
         self,
@@ -224,17 +230,7 @@ class GitReviewAdapter:
         ):
             branch = f"{branch}-{checkout.name.removeprefix('review-')}"
         _git(checkout, "switch", "-c", branch, failure="could not create the local review branch")
-        _git(
-            checkout,
-            "--literal-pathspecs",
-            "add",
-            "-A",
-            "-f",
-            "--",
-            *(skill.entry.skill_path for skill in skills),
-            _INDEX_NAME,
-            failure="could not stage the review files",
-        )
+        stage_review_files(checkout, skills, index_name=_INDEX_NAME, revision=workspace.locked_revision)
         message = (
             f"Update {entry.skill_name} skill from Ritebook contribution"
             if len(skills) == 1
@@ -368,33 +364,3 @@ def _git_text(repository: Path, *args: str, failure: str) -> str:
     if not value:
         raise ContributionGitError(failure)
     return value
-
-
-def _git(repository: Path, *args: str, failure: str) -> bytes:
-    result = _run_git(repository, *args)
-    if result.returncode != 0:
-        raise ContributionGitError(failure)
-    return result.stdout
-
-
-def _run_git(repository: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
-    environment = os.environ.copy()
-    environment["GIT_TERMINAL_PROMPT"] = "0"
-    environment["GIT_NO_REPLACE_OBJECTS"] = "1"
-    for key in (
-        "GIT_COMMON_DIR",
-        "GIT_DIR",
-        "GIT_INDEX_FILE",
-        "GIT_WORK_TREE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    ):
-        environment.pop(key, None)
-    environment.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
-    return subprocess.run(  # noqa: S603 - fixed Git program and isolated arguments.
-        ("git", "--no-pager", "-c", "core.hooksPath=/dev/null", "-C", str(repository), *args),  # noqa: S607
-        check=False,
-        capture_output=True,
-        stdin=subprocess.DEVNULL,
-        env=environment,
-    )

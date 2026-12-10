@@ -3,7 +3,7 @@
 ## Status
 
 - State: Active
-- Revision: 2.7
+- Revision: 2.8
 - Acceptance basis: Existing registry, cache, and explicit recovery contract;
   maintainer-confirmed checkout-driven sync, refresh policy, and deferred
   binding activation for sync conflict checks.
@@ -11,7 +11,7 @@
   intent) and 2026-12-09 (sync conflict boundary); original contract acceptance
   not recorded.
 - Owner: Ritebook maintainers
-- Last reviewed: 2026-12-09
+- Last reviewed: 2026-12-10
 - Implementation state: Implemented
 - Dependencies: [Shared Catalog Contract](shared-catalog-contract-spec.md)
 
@@ -141,6 +141,8 @@ Requirements:
   updated timestamp, and remembered source.
 - Remembered sources are rendered through a defensive display form that removes
   standard-URL user-info and never prints embedded credentials.
+- Both registry timestamps use canonical UTC text ending in `Z`. Reject
+  malformed timestamps at the registry boundary before displaying metadata.
 
 ### R3 — List cached skills
 
@@ -159,6 +161,8 @@ Requirements:
 
 - Read selected entries from the local registry and validate their immutable
   cached index bytes under R5–R6 before displaying metadata.
+- Hold the shared registry lock through cache verification so a concurrent
+  writer cannot discard a selected generation before it has been read.
 - Do not invoke Git, inspect publisher directories, read
   `SKILL.md`, mutate the registry/cache, or repair provenance.
 - List all indexes in deterministic local-alias order and skills in catalog-path
@@ -258,6 +262,12 @@ Recommended default location:
 
 Tests and automation should support path overrides through explicit CLI options
 or injected settings so unit tests do not mutate real user state.
+
+Resolve relative local repository and cache-root arguments at registration and
+store absolute filesystem locations. A historical registration with a relative
+location has no recorded base directory. Reject it before accessing its files
+and direct the operator to restore the known absolute paths or set aside the
+affected registration and register its source again.
 
 Current registry example (schema v2):
 
@@ -595,9 +605,8 @@ None.
 
 ## Revision and Handoff Notes
 
-Revision `2.7` supersedes `2.6` and adds deferred activation to R11 for both
-declared and globally registered sync aliases. The manual registration workflow
-remains supported. The installation spec owns the
+Revision `2.8` specifies recovery of ambiguous relative filesystem locations
+and the lifetime of a verified registry snapshot. The installation spec owns the
 [requirements-file syntax](skill-installation-spec.md#r2--requirements-and-portable-target-identity)
 and [sync CLI behavior](skill-installation-spec.md#r12--checkout-driven-sync-and-refresh-control).
 The publisher index and shared provenance contract do not change.
@@ -620,6 +629,7 @@ schema-v1 output is covered by the [publisher spec](publisher-spec.md).
 | AC1–AC6, AC8–AC9 | [Registry unit tests](../../tests/unit/features/index_registry/) exercise use cases and index parsing. [Registry integration tests](../../tests/integration/features/index_registry/) exercise real Git and filesystem boundaries. Use injected clocks to verify timestamps. |
 | AC7, AC13 | [Registry and cache adapter tests](../../tests/integration/features/index_registry/adapters/outbound/) exercise snapshot locking, isolated cache paths, commit failures, and interrupted cleanup. |
 | AC3–AC4, AC10 | [CLI adapter tests](../../tests/unit/adapters/inbound/cli/test_adapter.py) and [installed CLI workflows](../../tests/e2e/test_cli_workflows.py). |
+| AC4, AC5, AC7, AC10 | [Registry workflow tests](../../tests/integration/features/index_registry/test_registry_workflows.py) exercise a working-directory change, an unreadable generation during a batch, and writer contention during cache verification. |
 | AC12 | [Recovery integration tests](../../tests/integration/test_index_registry_recovery.py) and [installed CLI legacy recovery](../../tests/e2e/test_index_registry_recovery_workflow.py). |
 | AC14–AC18 | [Sync catalog integration tests](../../tests/integration/test_sync_catalogs.py) and the [installed-wheel sync workflow](../../tests/e2e/test_sync_catalog_workflow.py) exercise project scope, global conflicts, branch selection, exact reuse, and deferred activation. |
 

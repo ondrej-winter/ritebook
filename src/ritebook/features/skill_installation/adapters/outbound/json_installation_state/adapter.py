@@ -8,7 +8,11 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, cast
 
 from ritebook.adapters.outbound.filesystem.user_requirements import requirements_target_root
+from ritebook.features.skill_installation.adapters.outbound.installation_transaction.state_files import (
+    read_regular_file,
+)
 from ritebook.features.skill_installation.adapters.outbound.json_installation_state.sync_paths import resolve_sync_paths
+from ritebook.features.skill_installation.adapters.outbound.safe_filesystem import absolute_path
 from ritebook.features.skill_installation.application.dtos import (
     GeneratedStateFile,
     InstallationOperationPaths,
@@ -19,6 +23,7 @@ from ritebook.features.skill_installation.application.dtos import (
     OwnedInstallation,
     ReconciliationIssue,
     SyncPaths,
+    direct_target_id,
     require_portable_manifest_reference,
     require_portable_sync_target,
     sync_target_id,
@@ -27,6 +32,7 @@ from ritebook.features.skill_installation.application.errors import (
     InstallationPersistenceError,
 )
 from ritebook.shared_kernel import require_safe_persisted_source
+from ritebook.shared_kernel.git_sources import require_portable_git_url
 from ritebook.shared_kernel.strict_json import decode_strict_json
 
 if TYPE_CHECKING:
@@ -110,9 +116,14 @@ class JsonInstallationStateAdapter:
     def read_ownership(self, ownership_path: str) -> InstallationStateSnapshot:
         """Read and strictly validate schema-v3 ownership state."""
         path = Path(ownership_path)
-        if not path.exists():
+        try:
+            content = read_regular_file(path)
+        except OSError as err:
+            msg = f"installation ownership state cannot be read: {path}"
+            raise InstallationPersistenceError(msg) from err
+        if content is None:
             return InstallationStateSnapshot(entries=(), digest=None)
-        payload, digest = _read_json_object(path)
+        payload, digest = _read_json_object(path, content=content)
         schema_version = payload.get("schema_version")
         if type(schema_version) is not int or schema_version != SCHEMA_VERSION:
             msg = (
@@ -130,9 +141,7 @@ class JsonInstallationStateAdapter:
         parsed_entries = tuple(
             _owned_from_json(entry, position=position, path=path) for position, entry in enumerate(installations)
         )
-        if len({entry.target_id for entry in parsed_entries}) != len(parsed_entries):
-            msg = f"installation ownership state contains duplicate targets: {path}"
-            raise InstallationPersistenceError(msg)
+        _require_unique_ownership_targets(parsed_entries)
         entries = tuple(entry for entry in parsed_entries if entry.desired)
         return InstallationStateSnapshot(
             entries=tuple(sorted(entries, key=lambda entry: entry.target_id)),
@@ -206,6 +215,7 @@ class JsonInstallationStateAdapter:
         expected_digest: str | None = None,
     ) -> GeneratedStateFile:
         """Render deterministic private schema-v3 ownership state."""
+        _require_unique_ownership_targets(entries)
         document: dict[str, object] = {
             "schema_version": SCHEMA_VERSION,
             "installations": [
@@ -229,13 +239,7 @@ class JsonInstallationStateAdapter:
     ) -> GeneratedStateFile:
         """Render portable deterministic schema-v3 mixed reconciliation state."""
         for entry in entries:
-            if entry.source_type == "local_git_repo":
-                msg = (
-                    "ritebook.lock requires a portable Git URL source; register the "
-                    "index from a Git URL and rerun skills sync"
-                )
-                raise InstallationPersistenceError(msg)
-            _require_safe_source(entry.source, entry.source_type)
+            _require_portable_lock_source(entry.source, entry.source_type)
         sorted_issues = sorted(
             issues,
             key=lambda issue: (issue.target, issue.code, issue.requirement or ""),
@@ -259,12 +263,13 @@ class JsonInstallationStateAdapter:
 
 def _resolved_path(value: str | None, *, default: Path) -> Path:
     path = default if value is None else Path(value).expanduser()
-    return path.resolve(strict=False)
+    return absolute_path(path)
 
 
-def _read_json_object(path: Path) -> tuple[dict[str, object], str]:
+def _read_json_object(path: Path, *, content: bytes | None = None) -> tuple[dict[str, object], str]:
     try:
-        content = path.read_bytes()
+        if content is None:
+            content = path.read_bytes()
         payload = decode_strict_json(content.decode("utf-8"))
     except (OSError, ValueError) as err:
         msg = f"installation ownership state cannot be read: {path}"
@@ -296,7 +301,7 @@ def _owned_from_json(
         source = _required_str(entry, "source")
         source_type = _required_str(entry, "source_type")
         _require_safe_source(source, source_type)
-        return OwnedInstallation(
+        owned = OwnedInstallation(
             workflow=InstallationWorkflow(_required_str(entry, "workflow")),
             requirement=_required_str(entry, "requirement"),
             index_name=_required_str(entry, "index_name"),
@@ -320,6 +325,8 @@ def _owned_from_json(
     except (TypeError, ValueError) as err:
         msg = f"invalid ownership entry at position {position}: {err}"
         raise InstallationPersistenceError(msg) from err
+    _require_owned_target_identity(owned)
+    return owned
 
 
 def _lock_owned_from_json(
@@ -346,8 +353,7 @@ def _lock_owned_from_json(
         _require_matching_target_id(target_id, normalized_target)
         source = _required_str(entry, "source")
         source_type = _required_str(entry, "source_type")
-        _require_portable_lock_source(source_type)
-        _require_safe_source(source, source_type)
+        _require_portable_lock_source(source, source_type)
         return OwnedInstallation(
             workflow=InstallationWorkflow.SYNC,
             requirement=_required_str(entry, "requirement"),
@@ -370,7 +376,7 @@ def _lock_owned_from_json(
             ),
             desired=_required_bool(entry, "desired"),
             status=InstallationStatus(_required_str(entry, "status")),
-            target_ref=_optional_str(entry, "target_ref"),
+            target_ref=_required_str(entry, "target_ref") if "target_ref" in entry else None,
         )
     except (InstallationPersistenceError, TypeError, ValueError) as err:
         msg = f"invalid ritebook.lock skill entry at position {position}: {err}"
@@ -393,14 +399,14 @@ def _parse_lock_issues(value: object, *, path: Path) -> tuple[ReconciliationIssu
             msg = f"ritebook.lock issue entry is malformed: {path}"
             raise InstallationPersistenceError(msg)
         try:
-            parsed.append(
-                ReconciliationIssue(
-                    code=_required_str(issue, "code"),
-                    target=_required_str(issue, "target"),
-                    detail=_required_str(issue, "detail"),
-                    requirement=_optional_str(issue, "requirement"),
-                )
+            record = ReconciliationIssue(
+                code=_required_str(issue, "code"),
+                target=_required_str(issue, "target"),
+                detail=_required_str(issue, "detail"),
+                requirement=_optional_str(issue, "requirement"),
             )
+            record.validate_lockfile_text()
+            parsed.append(record)
         except ValueError as err:
             msg = f"ritebook.lock issue entry is malformed: {path}"
             raise InstallationPersistenceError(msg) from err
@@ -413,14 +419,22 @@ def _require_matching_target_id(target_id: str, target: str) -> None:
         raise ValueError(msg)
 
 
-def _require_portable_lock_source(source_type: str) -> None:
-    if source_type == "local_git_repo":
-        msg = "ritebook.lock ownership bootstrap requires a portable Git URL source"
-        raise ValueError(msg)
+def _require_portable_lock_source(source: str, source_type: str) -> None:
+    if source_type != "git_url":
+        msg = (
+            "ritebook.lock requires a portable Git URL source; register the index from a Git URL and rerun skills sync"
+        )
+        raise InstallationPersistenceError(msg)
+    try:
+        require_portable_git_url(source)
+    except ValueError as err:
+        msg = "ritebook.lock contains an unsafe Git source; register a portable Git URL and rerun skills sync"
+        raise InstallationPersistenceError(msg) from err
 
 
 def _ownership_entry_to_json(entry: OwnedInstallation) -> dict[str, object]:
     _require_safe_source(entry.source, entry.source_type)
+    _require_owned_target_identity(entry)
     data = _common_entry_to_json(entry)
     data.update(
         {
@@ -460,6 +474,11 @@ def _common_entry_to_json(entry: OwnedInstallation) -> dict[str, object]:
 
 
 def _issue_to_json(issue: ReconciliationIssue) -> dict[str, object]:
+    try:
+        issue.validate_lockfile_text()
+    except ValueError as err:
+        msg = "ritebook.lock issue contains unsafe text"
+        raise InstallationPersistenceError(msg) from err
     data: dict[str, object] = {
         "code": issue.code,
         "target": issue.target,
@@ -505,11 +524,35 @@ def _required_bool(entry: Mapping[object, object], field_name: str) -> bool:
 
 
 def _require_safe_source(source: str, source_type: str) -> None:
+    if source_type not in {"git_url", "local_git_repo"}:
+        msg = "installation ownership state contains an unsupported source type"
+        raise InstallationPersistenceError(msg)
     try:
         require_safe_persisted_source(source, source_type)
     except ValueError as err:
         msg = "installation state contains an unsafe Git source; reinstall it"
         raise InstallationPersistenceError(msg) from err
+
+
+def _require_owned_target_identity(entry: OwnedInstallation) -> None:
+    try:
+        expected = (
+            direct_target_id(entry.canonical_target)
+            if entry.workflow is InstallationWorkflow.DIRECT
+            else sync_target_id(entry.target)
+        )
+    except ValueError as err:
+        raise InstallationPersistenceError(str(err)) from err
+    if expected != entry.target_id:
+        msg = "installation ownership target_id does not match the recorded destination"
+        raise InstallationPersistenceError(msg)
+
+
+def _require_unique_ownership_targets(entries: tuple[OwnedInstallation, ...]) -> None:
+    desired_targets = [entry.canonical_target for entry in entries if entry.desired]
+    if len({entry.target_id for entry in entries}) != len(entries) or len(set(desired_targets)) != len(desired_targets):
+        msg = "installation ownership state contains duplicate targets"
+        raise InstallationPersistenceError(msg)
 
 
 def _json_bytes(document: dict[str, object]) -> bytes:

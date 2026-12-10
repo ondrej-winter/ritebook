@@ -51,6 +51,7 @@ if TYPE_CHECKING:
         PublishSkillChangePort,
     )
     from ritebook.features.skill_installation.application.ports import (
+        InitializeUserRequirementsPort,
         InstallFromRequirementsPort,
         InstallSkillPort,
     )
@@ -66,6 +67,7 @@ def run(  # noqa: PLR0913
     list_indexes: ListIndexesPort,
     list_skills: ListSkillsPort,
     update_index: UpdateIndexPort,
+    initialize_user_requirements: InitializeUserRequirementsPort,
     install_skill: InstallSkillPort,
     install_from_requirements: InstallFromRequirementsPort,
     publish_skill_change: PublishSkillChangePort | None = None,
@@ -100,6 +102,7 @@ def run(  # noqa: PLR0913
         list_indexes=list_indexes,
         list_skills=list_skills,
         update_index=update_index,
+        initialize_user_requirements=initialize_user_requirements,
         install_skill=install_skill,
         install_from_requirements=install_from_requirements,
         publish_skill_change=publish_skill_change,
@@ -118,6 +121,7 @@ def _dispatch(  # noqa: C901, PLR0911, PLR0913
     list_indexes: ListIndexesPort,
     list_skills: ListSkillsPort,
     update_index: UpdateIndexPort,
+    initialize_user_requirements: InitializeUserRequirementsPort,
     install_skill: InstallSkillPort,
     install_from_requirements: InstallFromRequirementsPort,
     publish_skill_change: PublishSkillChangePort | None,
@@ -190,7 +194,7 @@ def _dispatch(  # noqa: C901, PLR0911, PLR0913
         )
 
     if args.command == INIT_USER_COMMAND:
-        return run_init_user(stdout=stdout, stderr=stderr)
+        return run_init_user(initialize=initialize_user_requirements, stdout=stdout, stderr=stderr)
 
     if args.command == PUBLISH_SKILL_CHANGE_COMMAND:
         if publish_skill_change is None:

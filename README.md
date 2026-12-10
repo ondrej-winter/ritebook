@@ -160,8 +160,8 @@ uv run ritebook indexes publish --skills-root <path> --name <published-name>
 ```
 
 With Git on `PATH`, run `indexes publish` from the root of a public or private
-Git working tree. Specify `--skills-root` exactly once. It may be relative or
-absolute but must resolve to the working-tree root or a descendant. Ritebook
+Git working tree. Specify a non-empty `--skills-root` exactly once. Use `.`
+for the working-tree root or a relative or absolute path to a descendant. Ritebook
 stores it as a portable repository-relative `skills_root`. The required `--name`
 must be a stable single-segment kebab-case identifier such as `company-skills`.
 It becomes `index.name` in the generated index and the default consumer local alias.
@@ -198,6 +198,11 @@ Register an existing local Git clone without Ritebook mutating it:
 ```bash
 uv run ritebook indexes add --source ./internal-skills
 ```
+
+Ritebook records absolute locations for local sources and index caches, so updates
+and listings work from another directory. If an older registration contains a
+relative filesystem path, restore its known absolute location in `indexes.json`
+or set aside the affected entry and register the source again.
 
 Assign a local alias to resolve a published-name collision, or replace an
 existing registration with the same alias:
@@ -413,6 +418,12 @@ writes `indexes.json` and `installations.json` with mode `0600`. Persisted sourc
 exclude standard-URL user-info; `indexes list` also strips it from displayed
 sources. Legacy or unsafe installation state requires inspection and regeneration.
 
+After an interrupted direct install, the next install under the same lock
+attempts recovery. If a live candidate was edited, replaced, or installed by
+an older version that recorded insufficient evidence, Ritebook preserves the
+live tree and reports the journal and transaction directory. Inspect these
+alongside the named previous tree before repairing the installation.
+
 Tests and automation can override the index registry and direct-install state
 paths:
 
@@ -496,6 +507,9 @@ uv run ritebook skills sync \
 must use exactly one of `target` or `target_path`. Project sync targets are
 relative to the requirements-file directory. All sync targets use portable
 paths: absolute paths, `~/`, and parent traversal are rejected.
+Keep the manifest and lockfile outside every installed skill directory.
+Destinations that differ only by case or canonically equivalent Unicode
+spellings conflict, including on filesystems that distinguish them.
 
 In `ritebook.toml` only, a one-segment selector may select an implicit
 first-level collection. For example, `platform-skills/browser` expands to the
@@ -512,6 +526,11 @@ installed-tree digests, provenance, status, and processing issues. Complete
 no-change syncs produce byte-identical lock state. Skipped targets produce
 `state = "partial"`, diagnostics, and a nonzero exit while independent successful
 changes remain installed.
+
+An existing schema-v3 lockfile may use an earlier directory traversal order
+for its tree digest. A normal sync verifies an unchanged installation and
+writes its canonical digest without reinstalling files. Edited skills keep
+their recorded baseline and remain available for contribution.
 
 Locally modified skills are preserved with their recorded baseline. Diagnostics
 show how to prepare a local contribution or explicitly replace the skill with
@@ -651,8 +670,16 @@ only that entry's lockfile baseline and leaves the installed files untouched.
 For changes that still need review, Ritebook starts a fresh checkout from the
 locked commit, applies only the selected reviewable edits, and validates the
 catalog once to regenerate `ritebook-index.json`. It creates a single local
-branch and commit. The recorded branch remains the review target even when it
-has advanced; overlapping edits are left for Git to surface at review time.
+branch and commit that preserves exact file bytes and executable bits. Git
+cannot stage an empty directory. Remove it or add a file before contributing.
+The recorded branch remains the review target as it advances. Git surfaces
+overlapping edits during review.
+
+Git attributes can make `git status` report a change in the prepared checkout
+even when the file and its committed blob contain identical bytes. To check a
+file from that checkout, compare `git hash-object --no-filters -- path/to/file`
+with `git rev-parse HEAD:path/to/file`. Matching object IDs confirm the bytes
+are identical. Use `git diff HEAD^ HEAD` to review the prepared commit.
 
 ```text
 Prepared contribution for platform-skills/code-review

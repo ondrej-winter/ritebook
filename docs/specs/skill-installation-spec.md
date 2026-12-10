@@ -3,7 +3,7 @@
 ## Status
 
 - State: Active
-- Revision: 3.8
+- Revision: 3.9
 - Acceptance basis: Existing lockfile-only sync and transactional direct-install
   contracts; maintainer-confirmed checkout-driven sync, landed-contribution
   reconciliation, and installation audit decisions on refresh side effects,
@@ -13,7 +13,7 @@
   and 2026-12-09 (landed contributions, installation audit, and personal sync);
   original contract acceptance not recorded.
 - Owner: Ritebook maintainers
-- Last reviewed: 2026-12-09
+- Last reviewed: 2026-12-10
 - Implementation state: Implemented
 - Dependencies: [Shared Catalog Contract](shared-catalog-contract-spec.md), [Index Registry](index-registry-spec.md), and [Skill Linter](skill-linter-spec.md) (single-file validation)
 
@@ -39,9 +39,9 @@ This trades whole-sync rollback and automatic recovery for partial progress and
 manual repair. Users serialize mutating installation commands. Direct install
 retains its user-level ownership registry and recoverable transaction.
 
-Under Ritebook's initial-development policy, older generated state is rejected
-rather than automatically migrated. It cannot supply the evidence required by
-the current ownership and provenance contract.
+Schema-v1 and schema-v2 installation state lack the ownership and provenance
+evidence required by the current contract. Reading either requires regeneration.
+Schema-v3 state written with the earlier tree ordering remains verifiable under R4.
 
 Sync handles current declarations only. Removing a declaration relinquishes
 ownership without deleting files; destructive replacement requires explicit
@@ -138,6 +138,10 @@ run that rejects the target layout.
   targets under R3 before registering or advancing any selected catalog binding,
   mutating a target, or writing the lockfile. `--force` does not bypass either
   check.
+- Compare destination components using canonical Unicode equivalence and
+  case folding. Keep the requested spelling in the installed path and lockfile.
+  A destination must also be disjoint from the selected manifest and lockfile,
+  including a custom project lockfile and targets discovered by collection expansion.
 
 Example with an explicit branch and a catalog that follows the remote default:
 
@@ -202,6 +206,13 @@ target = "agents"
   managed target invalid.
 - Staged candidates, installed targets, ownership checks, local-edit detection,
   and contribution baselines all use the same algorithm.
+- Existing schema-v3 records may carry a digest from an earlier writer that
+  visited directory children immediately after their parent. On a canonical
+  digest mismatch, verify the recorded digest against that historical ordering.
+  A successful sync writes the canonical digest for each verified, unchanged
+  target without rewriting its files. Preserve the recorded baseline for a
+  locally modified target. Contribution verifies the historical digest against
+  the locked commit before comparing its canonical tree with the installed tree.
 
 ### R5 — Lockfile authority and direct-install ownership
 
@@ -227,6 +238,10 @@ target = "agents"
 - Direct-install ownership entries are sorted by `target_id` and record the
   owning workflow, requirement, target identity, canonical target, installed tree
   digest, and verified source provenance.
+- Direct entries bind `target_id` to the SHA-256 of the UTF-8 bytes of the
+  canonical absolute target. Historical sync ownership rows use their portable
+  target identity. Each desired row identifies one distinct canonical destination.
+  Direct ownership supports both registered Git URLs and local Git repositories.
 - Direct-install ownership files use schema version 3, strict root and entry
   validation, no unknown fields, atomic same-directory replacement, and POSIX
   mode `0600` where supported.
@@ -310,6 +325,9 @@ targets and the lockfile. Direct install retains R7's transaction guarantees.
 - Lock acquisition is bounded and a conflicting live operation produces a
   user-facing error. Direct install acquires its operation lock before registry
   access and target or generated-state work.
+- Hold the registry's shared snapshot lock until the committed index is verified
+  and the selected tree is exported. Release it before inspecting or mutating the
+  installation target, once further work uses the private export.
 - Backup, rollback, and interrupted-run recovery use descriptor-relative mutation
   against verified parent directories; journal entries retain stable path strings
   only for durable recovery guidance.
@@ -332,6 +350,19 @@ targets and the lockfile. Direct install retains R7's transaction guarantees.
   existing journal. If every generated-state file matches its candidate digest,
   it finalizes committed target changes; otherwise it restores prior targets and
   generated state.
+- Before recovery mutates any path, validate the private journal's ownership,
+  schema, transaction identifier, and derived backup locations. State backups
+  and restoration use verified directory descriptors. An invalid journal or
+  independently changed state is retained for inspection.
+- Journal the state-backup locations before copying prior state. Record
+  completed rollback before deleting its backups so a second interruption
+  during cleanup can resume without repeating restoration.
+- Before placement, save the candidate and prior directory identities and tree
+  digests in private transaction data bound to the target and operation ID.
+  Rollback may remove a live candidate only when this evidence still matches.
+  If a v1 journal predates this evidence, restore a backup into a missing
+  target or finalize a confirmed state commit when safe. Preserve an
+  unverifiable live tree, its journal, and backup for manual inspection.
 - A successful operation removes only its own journal, staging paths, backups,
   and prior-state snapshots.
 
@@ -535,6 +566,8 @@ installation-owned application boundary:
   list and target nicknames for Claude Code (`.claude/skills`), Copilot
   (`.copilot/skills`), and Codex (`.agents/skills`). Do not overwrite an
   existing entry, follow symlinks, choose catalog sources, or install skills.
+  The installation use case supplies the starter targets. Its filesystem
+  adapter creates the TOML file and the CLI reports the outcome.
 - `skills sync --user` selects that manifest instead of the current
   directory's manifest; it cannot be combined with `--file`. Selecting the
   canonical personal manifest directly with `--file` uses the same scope.
@@ -608,10 +641,10 @@ None.
 
 ## Revision and Handoff Notes
 
-Revision `3.8` adds R13 personal configuration and sync. It uses the existing
-schema-v3 fields and registry workflow. R8 owns the lockfile fields, R10 owns
-the lockfile update, and the contribution spec owns manifest selection and
-reconciliation triggers.
+Revision `3.9` specifies digest compatibility within schema v3, reserves sync
+state paths in both scopes, and makes direct-install recovery ownership checks
+explicit. The contribution spec owns manifest selection and reconciliation
+triggers.
 
 When implementing, verify direct-install recovery and sync interruption
 separately. Coordinate the sync candidate boundary with the registry and verify
@@ -637,7 +670,7 @@ builds, and Docker E2E. Report unavailable checks as unverified.
 | --- | --- |
 | AC1 | Direct-install reconciliation unit tests, filesystem transaction integration tests, `test_installation_process_recovery.py`, and installed-wheel direct-install workflows retain locking, rollback, and recovery coverage. |
 | AC2 | [Sync catalog workflow tests](../../tests/integration/test_sync_catalogs.py), reconciliation tests, and installed-wheel exact/collection selection exercise candidate resolution and activation. |
-| AC3 | Canonical tree digest and filesystem-installer tests retain content, path, executable-bit, symlink, and special-file checks. |
+| AC3 | Filesystem-installer tests check an independent globally sorted digest vector, content, path, executable bits, symlinks, and special files. [Sync workflow tests](../../tests/integration/test_sync_workflows.py) exercise historical digests with unchanged and edited installations. |
 | AC4, AC7 | Mixed successful/edited/unmanaged reconciliation, deterministic partial-state rendering, terminal-safe CLI tests, and installed-wheel force and contribution workflows. |
 | AC5 | Filesystem sync-writer/staging fault tests and `test_sync_interruption.py` prove individual restoration, retained artifacts, whole lockfile bytes, and conservative stale/absent-lock repair after process termination. |
 | AC6 | No-transaction application test, held legacy-lock integration fixture, composition-root assertions, and retained direct-install process-lock test. |

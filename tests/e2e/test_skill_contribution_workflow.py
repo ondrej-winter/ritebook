@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from tests.contribution_git import committed_blob
 from tests.e2e.conftest import run_git
 
 CATALOG_SKILL_PATH = Path("software-development/code-review")
@@ -64,6 +65,10 @@ def test_publish_skill_change_creates_isolated_branch_and_commit(
         skill_file,
         replacement="Helps review code changes carefully.",
     )
+    (installed.installed_skill / ".gitattributes").write_text("*.txt text eol=lf ident\n", encoding="utf-8")
+    notes = installed.installed_skill / "notes.txt"
+    notes.write_bytes(b"edited $Id: installed copy $\r\n")
+    notes.chmod(0o755)
     baseline = _read_json(installed.lockfile)["skills"][0]
     skipped = run_cli(
         ["skills", "sync", "--registry-path", str(registry_path), "--lockfile", str(installed.lockfile)],
@@ -110,6 +115,7 @@ def test_publish_skill_change_creates_isolated_branch_and_commit(
     assert (output.checkout / SOURCE_SKILL_PATH / "SKILL.md").read_text(
         encoding="utf-8",
     ) == skill_file.read_text(encoding="utf-8")
+    _assert_raw_review_blobs(output.checkout, notes)
     generated_index = _read_json(output.checkout / "ritebook-index.json")
     assert generated_index["skills_root"] == "skills"
     assert generated_index["skills"][0]["path"] == CATALOG_SKILL_PATH.as_posix()
@@ -445,6 +451,13 @@ def _replace_description(skill_file: Path, *, replacement: str) -> None:
 
 def _git_output(repository: Path, *arguments: str) -> str:
     return run_git(repository, *arguments).stdout.strip()
+
+
+def _assert_raw_review_blobs(checkout: Path, notes: Path) -> None:
+    notes_path = (SOURCE_SKILL_PATH / notes.name).as_posix()
+    assert committed_blob(checkout, notes_path) == notes.read_bytes()
+    assert _git_output(checkout, "ls-tree", "HEAD", notes_path).startswith("100755 ")
+    assert committed_blob(checkout, "ritebook-index.json") == (checkout / "ritebook-index.json").read_bytes()
 
 
 def _assert_source_repository_unchanged(repository: GitRepository) -> None:

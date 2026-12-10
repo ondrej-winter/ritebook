@@ -153,6 +153,20 @@ def test_publish_reports_missing_skills_root_and_preserves_index(
     assert index.read_bytes() == b"prior index"
 
 
+def test_publish_rejects_empty_skills_root_without_replacing_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _git(tmp_path, "init")
+    monkeypatch.chdir(tmp_path)
+    index = tmp_path / "ritebook-index.json"
+    index.write_bytes(b"prior index")
+
+    assert _publish("") == 1
+
+    assert "--skills-root must not be empty" in capsys.readouterr().err
+    assert index.read_bytes() == b"prior index"
+
+
 def test_publish_reports_primary_failure_then_leftover_temporary_filename(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

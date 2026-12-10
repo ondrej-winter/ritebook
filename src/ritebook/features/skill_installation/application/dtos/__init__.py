@@ -23,6 +23,8 @@ from ritebook.features.skill_installation.application.dtos.install_skill import 
     StagedSkillTree,
     SyncPaths,
     TargetInspection,
+    require_lock_skill_identity,
+    require_target_nickname,
 )
 from ritebook.features.skill_installation.application.dtos.landed_reconciliation import (
     InstalledTreeCheck,
@@ -33,8 +35,10 @@ from ritebook.features.skill_installation.application.dtos.landed_reconciliation
 from ritebook.features.skill_installation.application.dtos.manifest_reference import require_portable_manifest_reference
 from ritebook.features.skill_installation.application.dtos.sync_catalog import SyncCatalog
 from ritebook.features.skill_installation.application.dtos.target_path import (
+    direct_target_id,
     require_portable_sync_target,
     sync_target_id,
+    target_comparison_parts,
 )
 
 __all__ = [
@@ -65,7 +69,11 @@ __all__ = [
     "SyncCatalog",
     "SyncPaths",
     "TargetInspection",
+    "direct_target_id",
+    "require_lock_skill_identity",
     "require_portable_manifest_reference",
     "require_portable_sync_target",
+    "require_target_nickname",
     "sync_target_id",
+    "target_comparison_parts",
 ]

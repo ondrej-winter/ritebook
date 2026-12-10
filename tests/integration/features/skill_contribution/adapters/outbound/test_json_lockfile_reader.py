@@ -413,6 +413,13 @@ def test_json_lockfile_reader_does_not_select_non_publishable_entry(
     [
         {"unexpected": True},
         {"issues": None},
+        {"issues": [{"code": "invalid code", "detail": "preserved", "target": "tools/review"}]},
+        {
+            "issues": [
+                {"code": "local-changes", "detail": "preserved", "target": "tools/review", "requirement": "review"}
+            ]
+        },
+        {"issues": [{"code": "local-changes", "detail": "unsafe\rtext", "target": "tools/review"}]},
     ],
 )
 def test_json_lockfile_reader_rejects_malformed_schema_v3_root(
@@ -454,6 +461,13 @@ def test_json_lockfile_reader_rejects_malformed_entry_fields(tmp_path: Path) -> 
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
+
+
+@pytest.mark.parametrize("target_ref", [4, None, "not a nickname"])
+def test_json_lockfile_reader_requires_valid_target_nickname(tmp_path: Path, target_ref: object) -> None:
+    lockfile = write_lockfile(tmp_path, skills=[lockfile_entry(target_ref=target_ref)])
+    with pytest.raises(ContributionLockfileReadError, match=r"target_ref|nickname"):
+        resolve_entry(ContributionSkillReference.parse("platform-skills/code-review"), str(lockfile))
 
 
 def test_json_lockfile_reader_rejects_invalid_manifest_reference_even_with_explicit_file(tmp_path: Path) -> None:

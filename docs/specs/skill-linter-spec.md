@@ -7,7 +7,7 @@
 - Acceptance basis: Existing active Agent Skills adoption and validation contract.
 - Accepted by / on: Not recorded.
 - Owner: Ritebook maintainers
-- Last reviewed: 2026-12-09
+- Last reviewed: 2026-12-10
 - Implementation state: Implemented
 - Dependencies: [Shared Catalog Contract](shared-catalog-contract-spec.md)
 
@@ -50,10 +50,9 @@ protects installation and contribution.
   reported for the affected file without stopping discovery of other candidates.
 - Successful lint results expose an immutable publication snapshot; failed lint
   results expose no partial snapshot.
-- Standalone lint and publisher prechecks use the catalog API; install and sync
-  use the single-file API. The current contribution flow lints separately before
-  invoking the publisher, whose precheck lints again. The one-pass requirement
-  belongs to [Skill Contribution R5](skill-contribution-spec.md#r5--commit-behavior).
+- Standalone lint and publisher prechecks use the catalog API. Install and sync
+  use the single-file API. Contribution validates its proposed catalog once
+  through the publisher under [Skill Contribution R5](skill-contribution-spec.md#r5--commit-behavior).
 
 ## Scope
 
@@ -135,8 +134,9 @@ Validation requirements:
   65,536 UTF-8 bytes. The closing delimiter may occur after any number of lines
   within that byte bound; there is no line-count limit.
 - The bounded frontmatter block parses with safe YAML semantics to a mapping.
-- Duplicate mapping keys are invalid at every nesting level; last-value-wins
-  resolution is prohibited.
+- Duplicate mapping keys are invalid at every nesting level. YAML merges may
+  combine mappings with disjoint keys. A repeated merge key or any collision
+  between merged and explicit fields produces the duplicate-key diagnostic.
 - Only `name`, `description`, `license`, `compatibility`, `metadata`, and
   `allowed-tools` are accepted as top-level frontmatter fields.
 - `name` is required and is a string of 1–64 lowercase ASCII letters, digits,

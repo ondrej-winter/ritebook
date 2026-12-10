@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
+
     from ritebook.features.skill_installation.application.dtos import (
         InstallableSkill,
         RegisteredSkillIndex,
@@ -14,12 +16,12 @@ if TYPE_CHECKING:
 class SkillCatalogPort(Protocol):
     """Outbound dependency for installation-owned catalog lookup."""
 
-    def get_index(
+    def open_index(
         self,
         name: str,
         registry_path: str | None,
-    ) -> RegisteredSkillIndex | None:
-        """Return registered index metadata by effective name when available."""
+    ) -> AbstractContextManager[RegisteredSkillIndex | None]:
+        """Hold the selected binding until the caller has exported the verified skill."""
 
     def read_skills(
         self,

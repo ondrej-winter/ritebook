@@ -22,8 +22,10 @@ from ritebook.features.skill_contribution.application.ports import (
     ContributionSelectionPort,
 )
 from ritebook.features.skill_installation.application.dtos import (
+    ReconciliationIssue,
     require_portable_manifest_reference,
     require_portable_sync_target,
+    require_target_nickname,
     sync_target_id,
 )
 from ritebook.shared_kernel import require_safe_persisted_source
@@ -118,9 +120,6 @@ class JsonContributionLockfileReader(ContributionSelectionPort):
                 )
                 raise ContributionLockfileEntryNotFoundError(msg)
             entry = eligible[0]
-            if reference.index_name != entry.index_name or reference.skill_name != entry.skill_name:
-                msg = f"inconsistent lockfile identity for {reference.requirement}"
-                raise ContributionLockfileReadError(msg)
             path = PurePosixPath(entry.skill_path)
             if any(path.is_relative_to(prior) or prior.is_relative_to(path) for prior in catalog_paths):
                 msg = f"overlapping source skill directories for {reference.requirement}"
@@ -232,7 +231,7 @@ def _portable_target(entry: ContributionLockfileEntry) -> str:
 
 def _validate_issues(value: object) -> None:
     if not isinstance(value, list):
-        msg = "ritebook.lock schema-v2 root is malformed"
+        msg = "ritebook.lock schema-v3 root is malformed"
         raise ContributionLockfileReadError(msg)
     for issue in value:
         if not isinstance(issue, dict):
@@ -253,6 +252,14 @@ def _validate_issues(value: object) -> None:
         if requirement is not None and (not isinstance(requirement, str) or not requirement):
             msg = "ritebook.lock issue entry is malformed"
             raise ContributionLockfileReadError(msg)
+        try:
+            record = ReconciliationIssue(
+                code=issue["code"], target=issue["target"], detail=issue["detail"], requirement=requirement
+            )
+            record.validate_lockfile_text()
+        except ValueError as err:
+            msg = "ritebook.lock issue entry is malformed"
+            raise ContributionLockfileReadError(msg) from err
 
 
 def _entry_from_json(entry: object, *, position: int) -> _ParsedEntry:
@@ -283,6 +290,8 @@ def _entry_from_json(entry: object, *, position: int) -> _ParsedEntry:
         raise ContributionLockfileReadError(msg)
 
     try:
+        if "target_ref" in typed_entry:
+            require_target_nickname(_required_str(typed_entry, "target_ref", position=position))
         source = _required_str(typed_entry, "source", position=position)
         source_type = _required_str(typed_entry, "source_type", position=position)
         if source_type == LOCAL_GIT_REPO_SOURCE_TYPE:

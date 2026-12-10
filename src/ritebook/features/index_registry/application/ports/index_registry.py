@@ -48,6 +48,9 @@ class IndexRegistryPort(Protocol):
     def upsert(self, entry: RegisteredIndex, registry_path: str | None) -> None:
         """Insert or replace a registered index entry."""
 
+    def read_transaction(self, registry_path: str | None) -> AbstractContextManager[IndexRegistryTransaction]:
+        """Hold the selected registry snapshot while verifying its referenced cache."""
+
     def write_transaction(
         self,
         registry_path: str | None,

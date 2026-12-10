@@ -16,6 +16,46 @@ if TYPE_CHECKING:
     from tests.integration.conftest import GitRepositoryFactory
 
 
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("café", "cafe\u0301"), ("\u03b1\u0345\u0301", "\u03b1\u0301\u0345")],
+)
+def test_sync_rejects_equivalent_unicode_targets_before_refresh(
+    tmp_path: Path, git_repository: GitRepositoryFactory, first: str, second: str
+) -> None:
+    project = create_sync_project(tmp_path.resolve(), git_repository)
+    before = project.registry.read_bytes()
+    project.advance_source("New revision\n")
+    project.requirements.write_text(
+        f'[[skills]]\nname="company-skills/code-review"\ntarget_path="{first}"\n'
+        f'[[skills]]\nname="company-skills/testing"\ntarget_path="{second}"\n'
+    )
+    result = project.sync(force=True)
+    assert result.returncode == 1
+    assert "duplicate" in result.stderr.lower()
+    assert project.registry.read_bytes() == before
+    assert not project.lockfile.exists()
+    assert not (project.consumer / first).exists()
+
+
+@pytest.mark.parametrize("use_nickname", [False, True])
+def test_sync_rejects_a_lockfile_inside_the_selected_tree(
+    tmp_path: Path, git_repository: GitRepositoryFactory, *, use_nickname: bool
+) -> None:
+    project = create_sync_project(tmp_path.resolve(), git_repository)
+    if not use_nickname:
+        project.requirements.write_text(f'[[skills]]\nname="{REFERENCE}"\ntarget_path="skills/code-review"\n')
+    before = project.registry.read_bytes()
+    project.advance_source("Later revision\n")
+    result = project.cli(
+        "skills", "sync", "--registry-path", str(project.registry), "--lockfile", str(project.target / "state.lock")
+    )
+    assert result.returncode == 1
+    assert "overlap" in result.stderr.lower()
+    assert project.registry.read_bytes() == before
+    assert not project.target.exists()
+
+
 def test_sync_declared_catalog_installs_and_reuses_binding_without_global_registration(
     tmp_path: Path,
     git_repository: GitRepositoryFactory,

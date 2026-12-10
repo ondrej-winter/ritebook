@@ -17,6 +17,7 @@ from ritebook.features.skill_installation.application.dtos import (
     SkillReference,
     require_portable_sync_target,
     sync_target_id,
+    target_comparison_parts,
 )
 from ritebook.features.skill_installation.application.errors import (
     CommittedSkillMetadataMismatchError,
@@ -41,6 +42,8 @@ from ritebook.shared_kernel.catalog_paths import (
 from ._provenance import repository_relative_source_path
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ritebook.features.skill_installation.application.dtos import (
         InstallableSkill,
         InstallFromRequirementsCommand,
@@ -157,7 +160,9 @@ class InstallFromRequirements(InstallFromRequirementsPort):
                         paths.target_root,
                         reuse_project=declared_aliases if command.skip_refresh else frozenset(),
                     )
-                    _reject_conflicting_targets(tuple(item.planned_target.canonical_target for item in desired))
+                    targets = tuple(item.planned_target.canonical_target for item in desired)
+                    _reject_conflicting_targets(targets)
+                    _reject_state_overlap(paths, targets, ())
                     selection.activate()
                 ownership_by_target = {entry.canonical_target: entry for entry in ownership}
                 desired_outcome = self._reconcile_desired(
@@ -233,7 +238,9 @@ class InstallFromRequirements(InstallFromRequirementsPort):
 
         for item in desired:
             owner = ownership_by_target.get(item.planned_target.canonical_target)
-            inspection = self._installer.inspect_target(item.planned_target)
+            inspection = self._installer.inspect_target(
+                item.planned_target, recorded_digest=owner.installed_tree_digest if owner and not force else None
+            )
             if inspection.exists and owner is None and not force:
                 issues.append(
                     _issue(
@@ -243,12 +250,7 @@ class InstallFromRequirements(InstallFromRequirementsPort):
                     ),
                 )
                 continue
-            if (
-                inspection.exists
-                and owner is not None
-                and inspection.installed_tree_digest != owner.installed_tree_digest
-                and not force
-            ):
+            if inspection.exists and owner is not None and not inspection.matches_recorded_baseline and not force:
                 entries.append(
                     replace(
                         owner,
@@ -276,7 +278,7 @@ class InstallFromRequirements(InstallFromRequirementsPort):
             if (
                 inspection.exists
                 and owner is not None
-                and staged.installed_tree_digest == owner.installed_tree_digest
+                and staged.installed_tree_digest == inspection.installed_tree_digest
                 and not force
             ):
                 entries.append(candidate)
@@ -386,7 +388,7 @@ def _preflight_requirements(
             item = _resolve_requirement(reference, requirement, requirements.targets, paths.requirements_file)
             identity = (
                 requirement.name,
-                _target_parts(item.target_base) if paths.user_scope else (),
+                target_comparison_parts(item.target_base) if paths.user_scope else (),
                 paths.user_scope and item.uses_target_path,
             )
             if identity in seen:
@@ -401,26 +403,26 @@ def _preflight_requirements(
                 bases.append(item.target_base)
     except ValueError as err:
         raise InvalidSkillReferenceError(str(err)) from err
-    if paths.user_scope:
-        _reject_user_state_overlap(paths, predictable, bases)
+    _reject_state_overlap(paths, predictable, bases)
     _reject_conflicting_targets(tuple(predictable))
     for path in predictable:
-        if any(_is_prefix(_target_parts(path), _target_parts(base)) for base in bases):
+        if any(_is_prefix(target_comparison_parts(path), target_comparison_parts(base)) for base in bases):
             raise DuplicateInstallTargetError(path)
     return tuple(resolved)
 
 
-def _reject_user_state_overlap(paths: SyncPaths, predictable: list[str], bases: list[str]) -> None:
+def _reject_state_overlap(paths: SyncPaths, predictable: Sequence[str], bases: Sequence[str]) -> None:
+    scope = "user configuration" if paths.user_scope else "project manifest or lockfile"
     for state_file in (paths.requirements_file, paths.lockfile_path):
-        state_parts = _target_parts(state_file)
+        state_parts = target_comparison_parts(state_file)
         for target in predictable:
-            target_parts = _target_parts(str(PurePath(paths.target_root, target)))
+            target_parts = target_comparison_parts(str(PurePath(paths.target_root, target)))
             if _is_prefix(target_parts, state_parts) or _is_prefix(state_parts, target_parts):
-                msg = f"target {target} overlaps user configuration"
+                msg = f"target {target} overlaps {scope}"
                 raise InvalidSkillReferenceError(msg)
         for base in bases:
-            if _is_prefix(state_parts, _target_parts(str(PurePath(paths.target_root, base)))):
-                msg = f"target base {base} overlaps user configuration"
+            if _is_prefix(state_parts, target_comparison_parts(str(PurePath(paths.target_root, base)))):
+                msg = f"target base {base} overlaps {scope}"
                 raise InvalidSkillReferenceError(msg)
 
 
@@ -498,7 +500,7 @@ def _is_immediate_collection_child(path: str, collection: str) -> bool:
 
 
 def _reject_conflicting_targets(paths: tuple[str, ...]) -> None:
-    ordered = sorted((_target_parts(path), path) for path in paths)
+    ordered = sorted((target_comparison_parts(path), path) for path in paths)
     for (parts, _), (next_parts, next_path) in pairwise(ordered):
         if _is_prefix(parts, next_parts):
             raise DuplicateInstallTargetError(next_path)
@@ -506,12 +508,6 @@ def _reject_conflicting_targets(paths: tuple[str, ...]) -> None:
 
 def _is_prefix(parts: tuple[str, ...], descendant: tuple[str, ...]) -> bool:
     return parts == descendant[: len(parts)]
-
-
-def _target_parts(path: str) -> tuple[str, ...]:
-    # Sync declarations and their lock state must also work on case-insensitive
-    # filesystems, so distinguish no targets by capitalization alone.
-    return tuple(part.casefold() for part in PurePath(path).parts)
 
 
 def _owned_entry(

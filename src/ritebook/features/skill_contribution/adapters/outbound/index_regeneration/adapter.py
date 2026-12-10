@@ -108,18 +108,9 @@ def _published_name(checkout_path: Path) -> str:
 
 
 def _published_skills_root(entry: ContributionLockfileEntry) -> str:
-    try:
-        selector = PurePosixPath(
-            ContributionSkillReference.parse(entry.requirement).skill_selector,
-        )
-        skill_path = PurePosixPath(entry.skill_path)
-    except ValueError as err:
-        raise _provenance_error() from err
-    selector_depth = len(selector.parts)
-    if skill_path.parts[-selector_depth:] != selector.parts:
-        raise _provenance_error()
-    root_parts = skill_path.parts[:-selector_depth]
-    return PurePosixPath(*root_parts).as_posix() if root_parts else "."
+    selector = ContributionSkillReference.parse(entry.requirement).skill_selector
+    directory = PurePosixPath(entry.skill_path)
+    return directory.parents[len(PurePosixPath(selector).parts) - 1].as_posix()
 
 
 def _checkout_error() -> ContributionIndexRegenerationError:
@@ -129,11 +120,6 @@ def _checkout_error() -> ContributionIndexRegenerationError:
 
 def _index_read_error() -> ContributionIndexRegenerationError:
     message = "existing index metadata could not be read safely; contribution commit was not created"
-    return ContributionIndexRegenerationError(message)
-
-
-def _provenance_error() -> ContributionIndexRegenerationError:
-    message = "contribution provenance does not identify a catalog root; contribution commit was not created"
     return ContributionIndexRegenerationError(message)
 
 

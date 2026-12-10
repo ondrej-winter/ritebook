@@ -34,5 +34,6 @@ class InstallationTransactionPort(Protocol):
         *,
         lock_path: str,
         journal_path: str,
+        ownership_path: str | None = None,
     ) -> AbstractContextManager[InstallationTransaction]:
         """Recover prior work and open a locked transaction."""

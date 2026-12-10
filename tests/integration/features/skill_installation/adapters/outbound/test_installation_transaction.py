@@ -13,6 +13,97 @@ from ritebook.features.skill_installation.application.errors import (
     InstallationPersistenceError,
     UnsafeInstallPathError,
 )
+from tests.integration.conftest import GitRepositoryFactory
+from tests.integration.sync_support import REFERENCE, create_sync_project
+
+
+def test_direct_install_reports_journal_io_failure_and_preserves_prior_target(
+    tmp_path: Path,
+    git_repository: GitRepositoryFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from ritebook.cli import main  # noqa: PLC0415
+
+    project = create_sync_project(tmp_path, git_repository)
+    target = tmp_path / "direct"
+    target.mkdir()
+    (target / "prior.txt").write_text("keep this tree")
+    ownership = tmp_path / "state" / "installations.json"
+
+    def fail_journal_write(_transaction: object) -> None:
+        msg = "simulated journal I/O failure"
+        raise OSError(msg)
+
+    monkeypatch.setattr(
+        installation_transaction.adapter.FilesystemInstallationTransaction, "_write_journal", fail_journal_write
+    )
+    result = main(
+        [
+            "skills",
+            "install",
+            REFERENCE,
+            "--target",
+            str(target),
+            "--force",
+            "--registry-path",
+            str(project.registry),
+            "--installation-registry-path",
+            str(ownership),
+        ]
+    )
+    output = capsys.readouterr()
+
+    assert result == 1
+    assert "installation transaction I/O failed" in output.err
+    assert "Traceback" not in output.err
+    assert "simulated journal" not in output.err
+    assert (target / "prior.txt").read_text() == "keep this tree"
+    assert not ownership.exists()
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement"), [("transaction_id", "incomplete"), ("phase", "unknown"), ("schema_version", True)]
+)
+def test_direct_install_preserves_incomplete_recovery_records(
+    tmp_path: Path, field: str, *, replacement: str | bool
+) -> None:
+    lock_file = tmp_path / "installation.lock"
+    journal = tmp_path / "installation-transaction.json"
+    identifier = "a" * 32
+    root = tmp_path / "transactions" / identifier
+    target = tmp_path / "skills" / "review"
+    document = {
+        "schema_version": 1,
+        "transaction_id": identifier,
+        "phase": "targets_applied",
+        "transaction_root": str(root),
+        "mutations": [
+            {
+                "kind": "replace",
+                "target_path": str(target),
+                "had_prior": False,
+                "backup_path": str(target.with_name(f".{target.name}.ritebook-{identifier}.previous")),
+            }
+        ],
+        "state_files": [],
+    }
+    document[field] = replacement
+    journal.write_text(json.dumps(document))
+    journal.chmod(0o600)
+    recorded = journal.read_bytes()
+
+    with (
+        pytest.raises(InstallationPersistenceError, match="invalid installation recovery journal"),
+        FilesystemInstallationTransactionAdapter().open(
+            lock_path=str(lock_file),
+            journal_path=str(journal),
+            ownership_path=str(tmp_path / "installations.json"),
+        ),
+    ):
+        pass
+
+    assert journal.read_bytes() == recorded
 
 
 def test_installation_transaction_refuses_concurrent_operation(tmp_path: Path) -> None:
@@ -409,22 +500,25 @@ def test_transaction_recovery_rejects_symlink_ancestor_and_retains_evidence(
     tmp_path: Path,
 ) -> None:
     state_root = tmp_path / ".ritebook"
-    transaction_root = state_root / "transactions" / "txn-1"
-    backup = transaction_root / "targets" / "0" / "previous"
-    backup.mkdir(parents=True)
-    (backup / "SKILL.md").write_text("old\n", encoding="utf-8")
+    identifier = "a" * 32
+    transaction_root = state_root / "transactions" / identifier
     outside = tmp_path / "outside"
     outside.mkdir()
     target_root = tmp_path / "targets"
-    target_root.symlink_to(outside, target_is_directory=True)
     target = target_root / "skills" / "code-review"
+    backup = target.with_name(f".{target.name}.ritebook-{identifier}.previous")
+    backup.mkdir(parents=True)
+    (backup / "SKILL.md").write_text("old\n", encoding="utf-8")
+    displaced = tmp_path / "displaced"
+    target_root.rename(displaced)
+    target_root.symlink_to(outside, target_is_directory=True)
     journal_path = state_root / "transaction.json"
     journal_path.parent.mkdir(parents=True, exist_ok=True)
     journal_path.write_text(
         json.dumps(
             {
                 "schema_version": 1,
-                "transaction_id": "txn-1",
+                "transaction_id": identifier,
                 "phase": "targets_applied",
                 "transaction_root": str(transaction_root),
                 "mutations": [
@@ -440,6 +534,7 @@ def test_transaction_recovery_rejects_symlink_ancestor_and_retains_evidence(
         ),
         encoding="utf-8",
     )
+    journal_path.chmod(0o600)
 
     with (
         pytest.raises(
@@ -455,27 +550,44 @@ def test_transaction_recovery_rejects_symlink_ancestor_and_retains_evidence(
 
     assert list(outside.iterdir()) == []
     assert journal_path.is_file()
-    assert (backup / "SKILL.md").read_text(encoding="utf-8") == "old\n"
+    assert (displaced / "skills" / backup.name / "SKILL.md").read_text(encoding="utf-8") == "old\n"
 
 
-def test_installation_transaction_recovers_interrupted_uncommitted_mutation(
+@pytest.mark.parametrize("live_candidate", [False, True])
+@pytest.mark.parametrize("had_prior", [False, True])
+def test_v1_journal_recovers_only_when_live_candidate_does_not_need_removal(
     tmp_path: Path,
+    *,
+    live_candidate: bool,
+    had_prior: bool,
 ) -> None:
     state_root = tmp_path / ".ritebook"
-    transaction_root = state_root / "transactions" / "txn-1"
+    identifier = "a" * 32
+    transaction_root = state_root / "transactions" / identifier
     target = tmp_path / "skills" / "code-review"
-    backup = transaction_root / "targets" / "0" / "previous"
-    target.mkdir(parents=True)
-    backup.mkdir(parents=True)
-    (target / "SKILL.md").write_text("new\n", encoding="utf-8")
-    (backup / "SKILL.md").write_text("old\n", encoding="utf-8")
+    backup = target.with_name(f".{target.name}.ritebook-{identifier}.previous")
+    target.parent.mkdir(parents=True)
+    if had_prior:
+        backup.mkdir()
+        (backup / "SKILL.md").write_text("old\n", encoding="utf-8")
+    if live_candidate:
+        target.mkdir()
+        (target / "SKILL.md").write_text("new\n", encoding="utf-8")
+    # Earlier v1 writers could leave a complete backup before journaling the
+    # state location. The selected ownership bytes corroborate this backup.
+    orphan = transaction_root / "state" / "0" / "previous"
+    orphan.parent.mkdir(parents=True)
+    original_state = b'{"schema_version":3,"installations":[]}\n'
+    orphan.write_bytes(original_state)
+    ownership = state_root / "installations.json"
+    ownership.write_bytes(original_state)
     journal_path = state_root / "transaction.json"
     journal_path.parent.mkdir(parents=True, exist_ok=True)
     journal_path.write_text(
         json.dumps(
             {
                 "schema_version": 1,
-                "transaction_id": "txn-1",
+                "transaction_id": identifier,
                 "phase": "targets_applied",
                 "transaction_root": str(transaction_root),
                 "mutations": [
@@ -483,7 +595,7 @@ def test_installation_transaction_recovers_interrupted_uncommitted_mutation(
                         "kind": "replace",
                         "target_path": str(target),
                         "backup_path": str(backup),
-                        "had_prior": True,
+                        "had_prior": had_prior,
                     },
                 ],
                 "state_files": [],
@@ -491,32 +603,51 @@ def test_installation_transaction_recovers_interrupted_uncommitted_mutation(
         ),
         encoding="utf-8",
     )
+    journal_path.chmod(0o600)
 
     adapter = FilesystemInstallationTransactionAdapter()
-    with adapter.open(
+    recovery = adapter.open(
         lock_path=str(state_root / "install.lock"),
         journal_path=str(journal_path),
-    ):
+        ownership_path=str(state_root / "installations.json"),
+    )
+    if live_candidate:
+        with pytest.raises(InstallationPersistenceError, match="interrupted installation recovery failed"), recovery:
+            pass
+        assert (target / "SKILL.md").read_text() == "new\n"
+        if had_prior:
+            assert (backup / "SKILL.md").read_text() == "old\n"
+        assert journal_path.is_file()
+        return
+    with recovery:
         pass
 
-    assert (target / "SKILL.md").read_text(encoding="utf-8") == "old\n"
+    if had_prior:
+        assert (target / "SKILL.md").read_text(encoding="utf-8") == "old\n"
+    else:
+        assert not target.exists()
+    assert ownership.read_bytes() == original_state
     assert not journal_path.exists()
     assert not transaction_root.exists()
 
 
+@pytest.mark.parametrize("next_registry", ["installations.json", "other.json"])
 def test_installation_transaction_finalizes_interrupted_committed_state(
     tmp_path: Path,
+    next_registry: str,
 ) -> None:
     state_root = tmp_path / ".ritebook"
-    transaction_root = state_root / "transactions" / "txn-1"
+    identifier = "a" * 32
+    transaction_root = state_root / "transactions" / identifier
     target = tmp_path / "skills" / "code-review"
-    backup = transaction_root / "targets" / "0" / "previous"
-    lockfile = tmp_path / "ritebook.lock"
-    candidate = b'{"schema_version":2}\n'
+    backup = target.with_name(f".{target.name}.ritebook-{identifier}.previous")
+    lockfile = state_root / "installations.json"
+    candidate = b'{"schema_version":3,"installations":[]}\n'
     target.mkdir(parents=True)
     backup.mkdir(parents=True)
     (target / "SKILL.md").write_text("new\n", encoding="utf-8")
     (backup / "SKILL.md").write_text("old\n", encoding="utf-8")
+    state_root.mkdir()
     lockfile.write_bytes(candidate)
     journal_path = state_root / "transaction.json"
     journal_path.parent.mkdir(parents=True, exist_ok=True)
@@ -524,7 +655,7 @@ def test_installation_transaction_finalizes_interrupted_committed_state(
         json.dumps(
             {
                 "schema_version": 1,
-                "transaction_id": "txn-1",
+                "transaction_id": identifier,
                 "phase": "state_committed",
                 "transaction_root": str(transaction_root),
                 "mutations": [
@@ -541,18 +672,20 @@ def test_installation_transaction_finalizes_interrupted_committed_state(
                         "backup_path": str(transaction_root / "state/0/previous"),
                         "had_prior": False,
                         "candidate_digest": _digest(candidate),
-                        "private": False,
+                        "private": True,
                     },
                 ],
             },
         ),
         encoding="utf-8",
     )
+    journal_path.chmod(0o600)
 
     adapter = FilesystemInstallationTransactionAdapter()
     with adapter.open(
         lock_path=str(state_root / "install.lock"),
         journal_path=str(journal_path),
+        ownership_path=str(state_root / next_registry),
     ):
         pass
 

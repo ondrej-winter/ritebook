@@ -98,6 +98,7 @@ def run(
         list_indexes=list_indexes or FakeListIndexes(),
         list_skills=list_skills or FakeListSkills(),
         update_index=update_index or FakeUpdateIndex(),
+        initialize_user_requirements=FakeInitializeUserRequirements(),
         install_skill=install_skill or FakeInstallSkill(),
         install_from_requirements=install_from_requirements or FakeInstallFromRequirements(),
         publish_skill_change=publish_skill_change or FakePublishSkillChange(),
@@ -121,6 +122,20 @@ class FakePublisher:
         """Record the command and return the configured result."""
         self.commands.append(command)
         return self.result
+
+
+class FakeInitializeUserRequirements:
+    def execute(self) -> str:
+        return "/home/test/.config/ritebook.toml"
+
+
+def test_init_user_renders_location_from_the_injected_port() -> None:
+    stdout = StringIO()
+    status = run(
+        ["skills", "init", "--user"], linter=FakeLinter(), publisher=FakePublisher(), stdout=stdout, stderr=StringIO()
+    )
+    assert status == 0
+    assert "Created /home/test/.config/ritebook.toml" in stdout.getvalue()
 
 
 def _validated_skill(name: str) -> ValidatedSkill:
@@ -484,6 +499,7 @@ def test_removed_flat_command_is_rejected() -> None:
         list_indexes=FakeListIndexes(),
         list_skills=FakeListSkills(),
         update_index=FakeUpdateIndex(),
+        initialize_user_requirements=FakeInitializeUserRequirements(),
         install_skill=FakeInstallSkill(),
         install_from_requirements=FakeInstallFromRequirements(),
         publish_skill_change=FakePublishSkillChange(),

@@ -162,6 +162,13 @@ def test_publish_result_allows_no_change_without_prepared_contribution() -> None
     assert result.prepared_contribution is None
 
 
+def test_contribution_lockfile_entry_rejects_inconsistent_provenance_before_regeneration() -> None:
+    kwargs = _entry_kwargs()
+    kwargs.update(skill_path="skills/security-review", skill_file="skills/security-review/SKILL.md")
+    with pytest.raises(ValueError, match="inconsistent lockfile identity"):
+        ContributionLockfileEntry(**kwargs)
+
+
 def test_publish_result_requires_prepared_contribution_for_changed_status() -> None:
     with pytest.raises(ValueError, match="prepared metadata"):
         PublishSkillChangeResult(

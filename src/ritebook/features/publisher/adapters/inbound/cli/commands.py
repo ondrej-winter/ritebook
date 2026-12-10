@@ -58,6 +58,9 @@ def _publish_command(args: argparse.Namespace) -> PublishIndexCommand:
     if len(args.skills_root) != 1:
         msg = "Provide --skills-root exactly once."
         raise ValueError(msg)
+    if not args.skills_root[0]:
+        msg = "--skills-root must not be empty. Use '.' for the working-tree root."
+        raise ValueError(msg)
 
     output_root = Path.cwd().resolve()
     _require_worktree_root(output_root)

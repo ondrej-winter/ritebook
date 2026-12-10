@@ -161,6 +161,33 @@ def test_parse_yaml_frontmatter_rejects_malformed_yaml_without_source_details(
     assert "secret-field" not in frontmatter.message
 
 
+def test_parse_yaml_frontmatter_accepts_unique_keys_in_merged_metadata(tmp_path: Path) -> None:
+    skill_file = tmp_path / "SKILL.md"
+    skill_file.write_text(
+        "---\nname: example\ndescription: Example.\nmetadata:\n"
+        '  <<: [{author: team}, {license: MIT}]\n  version: "1"\n---\n'
+    )
+
+    assert parse_yaml_frontmatter(skill_file) == {
+        "name": "example",
+        "description": "Example.",
+        "metadata": {"author": "team", "license": "MIT", "version": "1"},
+    }
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    ["  <<: {k: one}\n  k: two", "  <<: [{k: one}, {k: two}]", "  <<: {a: one}\n  <<: {b: two}"],
+)
+def test_parse_yaml_frontmatter_rejects_duplicate_keys_in_yaml_merges(tmp_path: Path, metadata: str) -> None:
+    skill_file = tmp_path / "SKILL.md"
+    skill_file.write_text(f"---\nmetadata:\n{metadata}\n---\n")
+
+    assert parse_yaml_frontmatter(skill_file) == FrontmatterParseError(
+        "frontmatter must not contain duplicate mapping keys."
+    )
+
+
 @pytest.mark.parametrize(
     "value",
     ["!!timestamp 2026-13-01", "!!timestamp nonsense", "!!bool unexpected", '!!int ""', "!!float not-a-number"],

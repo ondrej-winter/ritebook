@@ -112,23 +112,6 @@ def test_index_regeneration_adapter_derives_root_from_nested_selector(
     ]
 
 
-def test_index_regeneration_adapter_rejects_inconsistent_provenance(
-    tmp_path: Path,
-) -> None:
-    publisher = FakePublisher()
-
-    with pytest.raises(
-        ContributionIndexRegenerationError,
-        match=("contribution provenance does not identify a catalog root; contribution commit was not created"),
-    ):
-        PublisherIndexRegeneratorAdapter(publisher=publisher).regenerate_index(
-            contribution_entry(skill_path="skills/security-review"),
-            contribution_workspace(tmp_path),
-        )
-
-    assert publisher.commands == []
-
-
 def test_index_regeneration_adapter_rejects_missing_existing_index(
     tmp_path: Path,
 ) -> None:

@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
+from ritebook.features.skill_installation.application.dtos import require_lock_skill_identity
 from ritebook.shared_kernel import (
     require_canonical_git_branch,
     require_index_name,
@@ -109,9 +110,9 @@ class ContributionLockfileEntry:
 
     def __post_init__(self) -> None:
         """Validate provenance required to verify the selected contribution."""
-        ContributionSkillReference.parse(self.requirement)
-        require_index_name(self.index_name, field_name="Local alias")
-        require_kebab_case_identifier(self.skill_name, field_name="Skill name")
+        require_lock_skill_identity(
+            self.requirement, self.index_name, self.skill_name, self.skill_path, self.skill_file
+        )
         _require_non_empty(self.target, field_name="Installed skill target")
         _require_non_empty(self.source, field_name="Index source")
         _require_non_empty(self.source_type, field_name="Index source type")
@@ -125,8 +126,6 @@ class ContributionLockfileEntry:
         if not INDEX_DIGEST_PATTERN.fullmatch(self.installed_tree_digest):
             msg = "Installed tree digest must use sha256:<64 lowercase hex>."
             raise ValueError(msg)
-        _require_safe_repository_path(self.skill_path, field_name="Skill path")
-        _require_safe_repository_path(self.skill_file, field_name="Skill file")
         if self.index_schema_version != 1:
             msg = "Contribution requires publisher index schema version 1."
             raise ValueError(msg)

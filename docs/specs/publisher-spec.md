@@ -7,7 +7,7 @@
 - Acceptance basis: Active validated-snapshot contract and confirmed publisher audit decisions.
 - Accepted by / on: Requester, 2026-12-08.
 - Owner: Ritebook maintainers
-- Last reviewed: 2026-12-09
+- Last reviewed: 2026-12-10
 - Implementation state: Implemented
 - Dependencies: [Shared Catalog Contract](shared-catalog-contract-spec.md) and [Skill Linter](skill-linter-spec.md)
 
@@ -102,8 +102,8 @@ uv run ritebook indexes publish --skills-root <path> --name <published-name>
 
 Requirements:
 
-- Require exactly one explicit `--skills-root`. Reject repeated flags before
-  scanning or writing.
+- Require exactly one explicit, non-empty `--skills-root`. Reject empty values
+  and repeated flags before scanning or writing. `.` selects the working-tree root.
 - Require Git on `PATH` and invocation from the root of a Git working tree.
   Reject non-Git directories, bare repositories, and invocations below the
   working-tree root before scanning or writing. Repository visibility does not

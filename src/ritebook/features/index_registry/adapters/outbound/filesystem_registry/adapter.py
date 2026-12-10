@@ -187,6 +187,8 @@ class _LegacyRegistryTransaction:
                     source=raw["source"],
                     source_type=IndexSourceType(raw["source_type"]),
                 )
+                if entry.source_type is IndexSourceType.LOCAL_GIT_REPO:
+                    _require_absolute_binding_path(entry.source)
             except (TypeError, ValueError, KeyError) as err:
                 msg = "legacy index registry has invalid aliases or unsafe source metadata"
                 raise IndexRegistryPersistenceError(msg) from err
@@ -309,6 +311,9 @@ def _parse_entries(payload: dict[str, Any], path: Path) -> dict[str, RegisteredI
     try:
         for raw_entry in payload["indexes"]:
             entry = _entry_from_json(cast("dict[str, Any]", raw_entry))
+            if entry.name in entries:
+                msg = "index registry contains duplicate aliases; remove the ambiguous registration before retrying"
+                raise IndexRegistryPersistenceError(msg)
             entries[entry.name] = entry
     except (TypeError, ValueError, KeyError) as err:
         msg = f"index registry contains invalid metadata: {path}"
@@ -369,6 +374,11 @@ def _entry_from_json(payload: dict[str, Any]) -> RegisteredIndex:
         raise IndexRegistryPersistenceError(msg) from err
     source = str(payload["source"])
     source_type = IndexSourceType(str(payload["source_type"]))
+    if source_type is IndexSourceType.LOCAL_GIT_REPO:
+        _require_absolute_binding_path(source)
+    _require_absolute_binding_path(payload["cached_index_path"])
+    if payload["source_cache_path"] is not None:
+        _require_absolute_binding_path(payload["source_cache_path"])
     name = str(payload["name"])
     published_name = str(payload["published_name"])
     alias_origin = AliasOrigin(str(payload["alias_origin"]))
@@ -393,6 +403,15 @@ def _entry_from_json(payload: dict[str, Any]) -> RegisteredIndex:
         added_at=str(payload["added_at"]),
         updated_at=str(payload["updated_at"]),
     )
+
+
+def _require_absolute_binding_path(value: object) -> None:
+    if not isinstance(value, str) or not Path(value).is_absolute():
+        msg = (
+            "index registration requires absolute local paths; restore the known absolute paths "
+            "or set aside the affected registration and add it again"
+        )
+        raise IndexRegistryPersistenceError(msg)
 
 
 def _entry_to_json(entry: RegisteredIndex) -> dict[str, Any]:

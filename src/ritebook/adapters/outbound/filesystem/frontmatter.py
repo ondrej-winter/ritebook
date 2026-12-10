@@ -42,7 +42,16 @@ class _UniqueKeySafeLoader(yaml.SafeLoader):
         deep: bool = False,
     ) -> dict[Hashable, object]:
         mapping: dict[Hashable, object] = {}
+        has_merge = False
         for key_node, value_node in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                if has_merge:
+                    raise _DuplicateMappingKeyError
+                has_merge = True
+                self._merge_unique(mapping, value_node)
+                continue
+            if key_node.tag == "tag:yaml.org,2002:value":
+                key_node.tag = "tag:yaml.org,2002:str"
             key = self.construct_object(key_node, deep=deep)
             try:
                 duplicate = key in mapping
@@ -50,8 +59,21 @@ class _UniqueKeySafeLoader(yaml.SafeLoader):
                 raise yaml.YAMLError from err
             if duplicate:
                 raise _DuplicateMappingKeyError
-            mapping[key] = self.construct_object(value_node, deep=deep)
+            # Finish each value before a later alias can use its mapping in a merge.
+            mapping[key] = self.construct_object(value_node, deep=True)
         return mapping
+
+    def _merge_unique(self, target: dict[Hashable, object], node: yaml.nodes.Node) -> None:
+        sources = node.value if isinstance(node, yaml.nodes.SequenceNode) else (node,)
+        for source in sources:
+            if not isinstance(source, yaml.nodes.MappingNode):
+                raise yaml.YAMLError
+            values = self.construct_object(source, deep=True)
+            if not isinstance(values, dict):
+                raise yaml.YAMLError
+            if not target.keys().isdisjoint(values):
+                raise _DuplicateMappingKeyError
+            target.update(values)
 
 
 def parse_yaml_frontmatter(skill_file: Path) -> object | FrontmatterParseError:

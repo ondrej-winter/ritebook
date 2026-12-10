@@ -20,8 +20,8 @@ class SkillInstallerPort(Protocol):
     def plan_target(self, target: str) -> PlannedInstallTarget:
         """Resolve and validate a target without mutating the filesystem."""
 
-    def inspect_target(self, target: PlannedInstallTarget) -> TargetInspection:
-        """Inspect one planned target without mutating it."""
+    def inspect_target(self, target: PlannedInstallTarget, *, recorded_digest: str | None = None) -> TargetInspection:
+        """Return the canonical identity and check any recorded installation baseline."""
 
     def stage(
         self,

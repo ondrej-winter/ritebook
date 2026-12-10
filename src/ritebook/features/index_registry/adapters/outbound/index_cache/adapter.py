@@ -55,19 +55,19 @@ class FilesystemIndexCache:
             ),
         )
         alias_root = path.parent.parent
-        with suppress(IndexCacheError):
-            _recover_alias_root(
-                alias_root,
-                preserve_path=preserve_path,
-                candidate_path=str(path),
-            )
-        if path.exists() and not force:
-            if path.read_bytes() != content:
-                msg = f"cached index generation does not match digest for {name}"
-                raise DamagedIndexGenerationError(msg)
-            return str(path)
         temp_path: Path | None = None
         try:
+            with suppress(IndexCacheError):
+                _recover_alias_root(
+                    alias_root,
+                    preserve_path=preserve_path,
+                    candidate_path=str(path),
+                )
+            if path.exists() and not force:
+                if path.read_bytes() != content:
+                    msg = f"cached index generation does not match digest for {name}"
+                    raise DamagedIndexGenerationError(msg)
+                return str(path)
             path.parent.mkdir(parents=True, exist_ok=True)
             descriptor, temp_name = tempfile.mkstemp(
                 dir=path.parent,
@@ -87,8 +87,8 @@ class FilesystemIndexCache:
             if temp_path is not None:
                 with suppress(OSError):
                     temp_path.unlink(missing_ok=True)
-            if not path.exists():
-                with suppress(OSError):
+            with suppress(OSError):
+                if not path.exists():
                     path.parent.rmdir()
         return str(path)
 

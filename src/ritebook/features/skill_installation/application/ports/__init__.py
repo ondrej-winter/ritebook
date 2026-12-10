@@ -5,6 +5,9 @@ from ritebook.features.skill_installation.application.ports import (
     install_from_requirements,
     installation_transaction,
 )
+from ritebook.features.skill_installation.application.ports.initialize_user_requirements import (
+    InitializeUserRequirementsPort,
+)
 from ritebook.features.skill_installation.application.ports.install_skill import (
     InstallSkillPort,
 )
@@ -35,6 +38,7 @@ InstallationTransactionPort = installation_transaction.InstallationTransactionPo
 
 __all__ = [
     "CommittedSkillValidatorPort",
+    "InitializeUserRequirementsPort",
     "InstallFromRequirementsPort",
     "InstallSkillPort",
     "InstallationStatePort",

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from ritebook.shared_kernel.text_safety import require_portable_text
+
 _CANONICAL_BRANCH_PREFIX = "refs/heads/"
-_ASCII_CONTROL_CHARACTER_LIMIT = 32
 
 
 def require_canonical_git_branch(value: str, *, field_name: str) -> str:
@@ -12,6 +13,7 @@ def require_canonical_git_branch(value: str, *, field_name: str) -> str:
         msg = f"{field_name} must be a canonical Git branch under refs/heads/."
         raise ValueError(msg)
     branch = value.removeprefix(_CANONICAL_BRANCH_PREFIX)
+    require_portable_text(branch, field_name=field_name)
     invalid_characters = frozenset(" ~^:?*[\\")
     if (
         not branch
@@ -20,10 +22,8 @@ def require_canonical_git_branch(value: str, *, field_name: str) -> str:
         or "//" in branch
         or ".." in branch
         or "@{" in branch
-        or any(
-            character in invalid_characters or ord(character) < _ASCII_CONTROL_CHARACTER_LIMIT for character in branch
-        )
-        or any(part.endswith(".lock") for part in branch.split("/"))
+        or any(character in invalid_characters for character in branch)
+        or any(part.startswith(".") or part.endswith(".lock") for part in branch.split("/"))
     ):
         msg = f"{field_name} must be a canonical Git branch under refs/heads/."
         raise ValueError(msg)

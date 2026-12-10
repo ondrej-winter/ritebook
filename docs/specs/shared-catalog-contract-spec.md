@@ -8,7 +8,7 @@
   path ordering and bounded decoding with an entry-count check before catalog use.
 - Accepted by / on: User / 2026-12-08 (revision 1.3).
 - Owner: Ritebook maintainers
-- Last reviewed: 2026-12-09
+- Last reviewed: 2026-12-10
 - Implementation state: Implemented
 - Dependencies: None
 
@@ -174,6 +174,9 @@ segments reject empty, current, parent, control, surrogate, Windows-reserved,
 trailing-dot or trailing-space, and Windows-forbidden forms. Catalog `path`
 remains the canonical one-or-two-segment identity; `name` equals its final segment;
 and `skill_file` equals `<path>/SKILL.md` exactly.
+Windows device names also reserve extensions, spaces before the extension,
+the console devices `CONIN$` and `CONOUT$`, and the superscript digits ¹, ²,
+and ³ on `COM` and `LPT` devices.
 
 ### R5 — Compatibility-sensitive names
 
@@ -198,6 +201,8 @@ and diagnostics must state each field's semantic role.
   (`sha256:<lowercase-hex>`) in `index_digest`, and canonical `refs/heads/...`
   retrieval branch in `source_branch`. The branch and locator retrieve content;
   the commit and digest identify the validated repository state and artifact.
+- Persisted branch components follow Git ref syntax, including the prohibition
+  on leading dots. Branch text rejects controls and surrogate code points.
 - The digest covers the exact root `ritebook-index.json` bytes at the bound
   commit. A working-tree `HEAD`, branch, tag, timestamp, or source path cannot
   substitute for that binding.

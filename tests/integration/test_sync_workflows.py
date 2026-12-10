@@ -12,6 +12,104 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.integration.conftest import GitRepositoryFactory
+    from tests.integration.sync_support import SyncProject
+
+
+# Produced by the earlier writer for the committed tree in _historical_digest_project.
+HISTORICAL_DIGEST = "sha256:67f0544e3a9049ae08cc3670b505cb2fa53a11ecf48440c27c2ba2fe7ac2bceb"
+
+
+def _historical_digest_project(tmp_path: Path, git_repository: GitRepositoryFactory) -> SyncProject:
+    project = create_sync_project(tmp_path.resolve(), git_repository)
+    skill = project.upstream.path / "skills" / "code-review"
+    (skill / "a").mkdir()
+    (skill / "a/z").touch()
+    (skill / "a.txt").touch()
+    project.upstream.commit_all("Include paths whose canonical and historical ordering differ")
+    result = project.sync()
+    assert result.returncode == 0, result.stderr
+    return project
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_historical_tree_digest_preserves_edits_and_migrates_verified_baselines(
+    tmp_path: Path, git_repository: GitRepositoryFactory, *, edited: bool
+) -> None:
+    project = _historical_digest_project(tmp_path, git_repository)
+    lock = json.loads(project.lockfile.read_bytes())
+    canonical = lock["skills"][0]["installed_tree_digest"]
+    assert canonical != HISTORICAL_DIGEST
+    lock["skills"][0]["installed_tree_digest"] = HISTORICAL_DIGEST
+    project.lockfile.write_text(json.dumps(lock))
+
+    guide = project.target / "guide.md"
+    if edited:
+        guide.write_text("local edit\n")
+    identity = guide.stat().st_ino
+    contribution = project.cli(
+        "skills",
+        "contribute",
+        REFERENCE,
+        "--lockfile",
+        str(project.lockfile),
+        "--file",
+        str(project.requirements),
+        "--contribution-root",
+        str(tmp_path / "reviews"),
+    )
+    assert contribution.returncode == 0, contribution.stderr
+    assert ("Prepared contribution" if edited else "No local changes") in contribution.stdout
+    result = project.sync()
+    stored = json.loads(project.lockfile.read_bytes())["skills"][0]
+    assert guide.stat().st_ino == identity
+    if edited:
+        assert result.returncode == 1
+        assert "local-changes" in result.stderr
+        assert stored["installed_tree_digest"] == HISTORICAL_DIGEST
+        assert guide.read_text() == "local edit\n"
+    else:
+        assert result.returncode == 0, result.stderr
+        assert "unchanged 1" in result.stdout
+        assert stored["installed_tree_digest"] == canonical
+
+
+def test_direct_install_recognizes_an_unchanged_historical_baseline_and_preserves_a_later_edit(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    project = _historical_digest_project(tmp_path, git_repository)
+    target = project.consumer / "direct"
+    ownership = project.registry.with_name("installations.json")
+    args = (
+        "skills",
+        "install",
+        REFERENCE,
+        "--target",
+        str(target),
+        "--registry-path",
+        str(project.registry),
+        "--installation-registry-path",
+        str(ownership),
+    )
+    initial = project.cli(*args)
+    assert initial.returncode == 0, initial.stderr
+    state = json.loads(ownership.read_bytes())
+    canonical = state["installations"][0]["installed_tree_digest"]
+    assert canonical != HISTORICAL_DIGEST
+    state["installations"][0]["installed_tree_digest"] = HISTORICAL_DIGEST
+    ownership.write_text(json.dumps(state))
+    unchanged = project.cli(*args)
+    assert unchanged.returncode == 1
+    assert "already exists" in unchanged.stderr
+
+    guide = target / "guide.md"
+    guide.write_text("direct local edit\n")
+    edited = project.cli(*args)
+    assert edited.returncode == 1
+    assert "has local changes and was preserved" in edited.stderr
+    assert guide.read_text() == "direct local edit\n"
+    forced = project.cli(*args, "--force")
+    assert forced.returncode == 0, forced.stderr
+    assert json.loads(ownership.read_bytes())["installations"][0]["installed_tree_digest"] == canonical
 
 
 @pytest.mark.parametrize("ledger", ["conflicting", "malformed"])

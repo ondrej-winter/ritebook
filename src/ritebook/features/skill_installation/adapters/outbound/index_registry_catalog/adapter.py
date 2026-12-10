@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from ritebook.features.index_registry.application.errors import IndexRegistryError
@@ -12,6 +13,8 @@ from ritebook.features.skill_installation.application.dtos import (
 from ritebook.features.skill_installation.application.errors import SkillSourceResolutionError
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from ritebook.features.index_registry.application.dtos import CachedSkillSummary, RegisteredIndex
     from ritebook.features.index_registry.application.ports import (
         CachedIndexReaderPort,
@@ -32,20 +35,20 @@ class IndexRegistrySkillCatalogAdapter:
         self._registry = registry
         self._index_reader = index_reader
 
-    def get_index(
+    @contextmanager
+    def open_index(
         self,
         name: str,
         registry_path: str | None,
-    ) -> RegisteredSkillIndex | None:
-        """Return installation-owned registered index metadata."""
+    ) -> Generator[RegisteredSkillIndex | None]:
+        """Keep the selected cache generation and managed clone available to installation."""
         try:
-            entry = self._registry.get(name, registry_path)
+            with self._registry.read_transaction(registry_path) as registry:
+                entry = registry.get(name)
+                yield to_installation_index(entry) if entry is not None else None
         except IndexRegistryError as err:
             msg = f"unable to read the registry for {name}: {err}"
             raise SkillSourceResolutionError(msg) from err
-        if entry is None:
-            return None
-        return to_installation_index(entry)
 
     def read_skills(
         self,

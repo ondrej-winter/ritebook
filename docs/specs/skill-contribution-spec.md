@@ -3,7 +3,7 @@
 ## Status
 
 - State: Active
-- Revision: 2.10
+- Revision: 2.11
 - Acceptance basis: Existing local Git contribution contract and the confirmed
   contribution audit decisions on selection, branch targeting, review conflicts,
   and closing already-landed edits; installation audit decisions on manifest
@@ -12,7 +12,7 @@
 - Accepted by / on: Ritebook maintainer / 2026-12-09 (contribution and installation
   audits and personal skill sync).
 - Owner: Ritebook maintainers
-- Last reviewed: 2026-12-09
+- Last reviewed: 2026-12-10
 - Implementation state: Implemented
 - Dependencies: [Shared Catalog Contract](shared-catalog-contract-spec.md), [Skill Installation](skill-installation-spec.md), [Index Registry](index-registry-spec.md), [Skill Linter](skill-linter-spec.md), and [Publisher](publisher-spec.md)
 
@@ -162,9 +162,18 @@ including entry types, paths, executable bits, and exact file bytes.
 - Validate the proposed catalog once, after all reviewable edits have been
   applied. Do not run a separate discovery or lint pass before the publisher.
 - Create one normal Git commit containing only the selected skill directories
-  still needing review and the regenerated `ritebook-index.json`. Do not
+  still needing review and the regenerated `ritebook-index.json`. Stage the
+  exact selected file bytes and executable modes, including new files and
+  deletions, independently of Git attributes and `core.filemode`. Preserve
+  the regenerated index bytes. If a selected edit contains an empty directory,
+  fail with guidance before committing or updating the lockfile. Do not
   create a commit or update the lockfile if validation, regeneration, or commit
   creation fails. Do not push.
+
+The review checkout retains its normal Git attribute configuration. If clean
+filters would transform a selected file, Git may report a working-tree change
+even when its bytes equal the prepared blob. The commit records the verified
+bytes and remains available for review and push.
 
 Example generated commit message:
 
@@ -278,8 +287,8 @@ None.
 
 ## Revision and Handoff Notes
 
-Revision `2.10` applies R6's exact-match selection to personal skill sync and
-resolves installed paths using the same scope as installation. The operating guide
+Revision `2.11` specifies exact Git staging and handles installation baselines
+written with the earlier schema-v3 traversal order under [Installation R4](skill-installation-spec.md#r4--canonical-installed-tree-digest). The operating guide
 is in the [README](../../README.md#contributing-installed-skill-changes-upstream).
 
 Verify review diffs, isolated workspaces, and lockfile failure recovery with

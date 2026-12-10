@@ -1,4 +1,4 @@
-"""Read registry input without blocking on a non-regular file."""
+"""Read filesystem input without blocking on a non-regular file."""
 
 from __future__ import annotations
 
@@ -25,5 +25,5 @@ def read_regular_file(path: Path, *, limit: int = -1) -> bytes:
 
 def _require_regular_file(mode: int) -> None:
     if not stat.S_ISREG(mode):
-        msg = "registry input must be a regular file"
+        msg = "input must be a regular file"
         raise OSError(msg)

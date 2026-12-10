@@ -9,11 +9,13 @@ from ritebook.adapters.outbound.filesystem.user_requirements import (
     requirements_target_root,
     user_requirements_path,
 )
+from ritebook.features.skill_installation.adapters.outbound.safe_filesystem import absolute_path
 from ritebook.features.skill_installation.application.dtos import (
     SyncPaths,
     require_portable_manifest_reference,
     target_comparison_parts,
 )
+from ritebook.features.skill_installation.application.dtos.target_path import LEGACY_PROJECT_STATE_DIRECTORY
 from ritebook.features.skill_installation.application.errors import RequirementsReadError
 
 
@@ -41,6 +43,11 @@ def resolve_sync_paths(requirements_file: str, lockfile_path: str | None) -> Syn
             Path(lockfile_path).expanduser() if lockfile_path is not None else requirements.with_name("ritebook.lock")
         )
         lockfile = selected.resolve(strict=False)
+        if _is_in_legacy_project_directory(absolute_path(selected), requirements) or _is_in_legacy_project_directory(
+            lockfile, requirements
+        ):
+            msg = "project lockfile must be outside the legacy .ritebook directory"
+            raise RequirementsReadError(msg)
         if any(
             _same_spelling(candidate, reserved)
             for candidate in (selected.absolute(), lockfile)
@@ -87,6 +94,12 @@ def _validate_user_files(manifest: Path, lockfile: Path) -> None:
 
 def _same_spelling(path: Path, other: Path) -> bool:
     return target_comparison_parts(str(path)) == target_comparison_parts(str(other))
+
+
+def _is_in_legacy_project_directory(path: Path, requirements: Path) -> bool:
+    directory = requirements.with_name(LEGACY_PROJECT_STATE_DIRECTORY)
+    parts = target_comparison_parts(str(directory))
+    return target_comparison_parts(str(path))[: len(parts)] == parts
 
 
 def _is_hardlink_alias(path: Path, reserved: Path) -> bool:

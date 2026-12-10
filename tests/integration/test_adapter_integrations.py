@@ -285,9 +285,8 @@ def test_installation_adapters_copy_skill_and_write_persistent_state(
     try:
         writer = FilesystemSyncWriterAdapter()
         writer.replace_tree(
-            staged_path=staged.staged_path,
-            target_path=planned_target.canonical_target,
-            expected_digest=None,
+            staged_tree=staged,
+            inspection=installer.inspect_target(planned_target),
         )
         writer.write_lockfile(lockfile)
     finally:

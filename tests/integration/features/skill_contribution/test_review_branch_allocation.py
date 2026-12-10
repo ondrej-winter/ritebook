@@ -49,6 +49,25 @@ def test_review_does_not_repeat_a_packed_branch(tmp_path: Path, git_repository: 
     assert run_git(previous_checkout, "rev-parse", previous.branch_name).stdout.strip() == previous.commit_hash
 
 
+def test_review_preserves_a_long_available_timestamp_branch(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    root = tmp_path / "reviews"
+    skill_path = f"{'a' * 110}/{'b' * 110}/code-review"
+    first = _prepared_review(root / "review-first", git_repository, contents="First edit", skill_path=skill_path)
+    second = _prepared_review(root / "review-second", git_repository, contents="Second edit", skill_path=skill_path)
+    review = _review_adapter(lambda: _NOW)
+
+    previous = review.commit(*first)
+    proposal = review.commit(*second)
+
+    assert previous.branch_name == f"ritebook/{skill_path.replace('/', '-')}-20261210120000"
+    assert proposal.branch_name != previous.branch_name
+    assert "-20261210120000-" in proposal.branch_name
+    assert run_git(root / "review-first", "rev-parse", previous.branch_name).stdout.strip() == previous.commit_hash
+    assert run_git(root / "review-second", "rev-parse", proposal.branch_name).stdout.strip() == proposal.commit_hash
+
+
 def test_simultaneous_reviews_keep_distinct_branches(tmp_path: Path, git_repository: GitRepositoryFactory) -> None:
     root = tmp_path / "reviews"
     proposals = [
@@ -74,20 +93,23 @@ def test_simultaneous_reviews_keep_distinct_branches(tmp_path: Path, git_reposit
 
 
 def _prepared_review(
-    checkout: Path, git_repository: GitRepositoryFactory, *, contents: str
+    checkout: Path, git_repository: GitRepositoryFactory, *, contents: str, skill_path: str = "skills/code-review"
 ) -> tuple[ContributionWorkspace, tuple[ReviewSkill, ...]]:
     repository = git_repository(checkout)
     (checkout / ".git" / REVIEW_MARKER_NAME).write_text("managed by Ritebook\n")
-    candidate = checkout / "skills" / "code-review"
+    candidate = checkout / skill_path
     candidate.mkdir(parents=True)
     guide = candidate / "guide.md"
     guide.write_text("Committed baseline\n")
     (checkout / "ritebook-index.json").write_text("{}\n")
     baseline = repository.commit_all("Prepare locked checkout")
     guide.write_text(contents)
+    entry = contribution_lockfile_entry(
+        source_revision=baseline, skill_path=skill_path, skill_file=f"{skill_path}/SKILL.md"
+    )
     return (
-        ContributionWorkspace(str(checkout), "skills/code-review", baseline, baseline, has_usable_origin=True),
-        (ReviewSkill(contribution_lockfile_entry(source_revision=baseline), str(candidate)),),
+        ContributionWorkspace(str(checkout), skill_path, baseline, baseline, has_usable_origin=True),
+        (ReviewSkill(entry, str(candidate)),),
     )
 
 

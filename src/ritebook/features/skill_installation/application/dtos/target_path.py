@@ -7,6 +7,8 @@ from unicodedata import normalize
 from ritebook.shared_kernel.portable_paths import validate_portable_relative_posix_path
 from ritebook.shared_kernel.text_safety import require_portable_text
 
+LEGACY_PROJECT_STATE_DIRECTORY = ".ritebook"
+
 
 def target_comparison_parts(path: str) -> tuple[str, ...]:
     """Compare path components under canonical Unicode equivalence and case folding."""

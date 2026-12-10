@@ -542,6 +542,10 @@ installation-owned application boundary:
   format. Sync must not consult, migrate, replay, modify, or automatically delete
   them. The selected lockfile remains authoritative even if an old ledger
   disagrees with it or contains malformed data.
+- Project sync rejects skill targets overlapping the `.ritebook/` directory
+  beside the selected manifest and lockfile paths inside or naming that directory.
+  Reject those paths before activating a catalog binding, even with `--force`
+  and even when the directory does not yet exist.
 - Upgrade guidance must distinguish disposable old ledgers and lock files from
   possible recovery journals and backups. Users with an unfinished old operation
   resolve it with the previous version or inspect and repair it manually before
@@ -643,7 +647,7 @@ personal and project sync update independently.
 | AC8 | R8, R11 | Run a complete sync twice, including a relocated checkout and a custom lockfile path. | No-change sync mutates no targets, produces byte-identical portable lock state, and creates no `.ritebook/` bookkeeping directory. | Local filesystem integration and installed-wheel tests. |
 | AC9 | R5, R8, R10 | Supply legacy or malformed selected lockfiles, unsafe sources, unknown fields, undesired entries, and issue-only contribution state. | Strict readers retain rejection behavior even with force; undesired entries establish no ownership or contribution baseline. | State-reader, contribution-reader, and application tests. |
 | AC11 | R5, R8, R9 | Delete the selected lockfile while both missing and existing declared skills are present; rerun with and without force. | Missing targets install; existing directories remain and are reported without force; force establishes a new verified baseline; existing old ledgers cannot override this rule. | Reconciliation tests and installed-wheel missing-lockfile workflow. |
-| AC12 | R5, R11 | Present conflicting or malformed old `.ritebook/` ledgers, journals, and unrelated sentinel files; read upgrade guidance. | Sync ignores and leaves all old contents unchanged; a valid selected lockfile governs installation; docs distinguish pending old recovery from disposable state and describe manual retirement. | Filesystem integration/E2E tests plus documentation review. |
+| AC12 | R5, R11 | Present conflicting or malformed old `.ritebook/` ledgers, journals, and unrelated sentinel files. Separately, select a skill target or lockfile overlapping the legacy directory; read upgrade guidance. | The selected lockfile governs normal sync, which ignores and leaves all old contents unchanged. An overlapping path is rejected before bindings advance. Docs distinguish pending old recovery from disposable state and describe manual retirement. | Filesystem integration/E2E tests plus documentation review. |
 | AC13 | R9, R10, R11 | Edit a lockfile-backed skill, sync, and prepare a contribution without `.ritebook/`. Repeat with a custom layout that requires `--file`. | Sync preserves edits and prior provenance and includes `--file` in guidance when needed. Contribution uses the unchanged schema-v3 baseline and prepares a local review without automatic push or MR creation. | Installed-wheel sync/contribution workflow. |
 | AC14 | R1, R3 | Try direct install and sync when the committed header is invalid or its validated name or trimmed description differs from the verified index entry. In sync, include another valid selected skill. | Direct install rejects the candidate before target planning. Neither workflow modifies selected targets or writes installation state, including for the otherwise valid sync selection. | Committed-header adapter and installation reconciliation tests. |
 | AC15 | R2, R3 | First sync with duplicate requirements or overlaps provable from the declarations. Separately, select multiple aliases and publish a collection child that creates an equal, equivalent, or parent-child overlap only after expansion. Repeat with force. | The first case fails without source contact. The second reads the verified candidate and discovers the conflict without registering or advancing any selected binding, including otherwise valid aliases. Both leave targets and lockfile bytes unchanged. | Recording source and registry ports with local-Git fixtures and binding, target, and lockfile snapshots. |
@@ -688,6 +692,15 @@ builds, and Docker E2E. Report unavailable checks as unverified.
 - `application/use_cases/install_skill.py` uses the direct-install ownership
   registry and recoverable transaction. The composition root wires these
   workflows separately.
+- For R1, R6, and R7 (AC1 and AC5), both replacement paths revalidate the
+  inspected directory identity and the verified staged digest. The
+  [source-CLI regressions](../../tests/integration/test_sync_workflows.py)
+  schedule a byte-identical directory replacement or change the staged
+  candidate before placement. Even with force, both workflows fail without
+  replacing the live target or writing installation state.
+- For R1 (AC1), the [source adapter tests](../../tests/integration/features/skill_installation/adapters/outbound/test_source_repository.py)
+  reject an oversized cached index before Git access and a nonregular committed
+  index even when its blob bytes match the recorded digest.
 - The [landed reconciliation use case](../../src/ritebook/features/skill_installation/application/use_cases/reconcile_landed_skills.py)
   validates the selected schema-v3 snapshot and replaces only the lockfile. Its
   writer rechecks the inspected bytes and installed trees before replacement.

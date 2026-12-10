@@ -88,12 +88,21 @@ class FilesystemSkillInstallerAdapter:
                 "choose a different target or relocate the existing entry"
             )
             raise UnsafeInstallPathError(msg)
-        digest, matches = inspect_tree_baseline(target_path, recorded_digest)
+        try:
+            identity = directory_identity(target_path)
+            digest, matches = inspect_tree_baseline(target_path, recorded_digest)
+            if identity is None or directory_identity(target_path) != identity:
+                msg = f"installation target changed during inspection: {target_path}"
+                raise UnsafeInstallPathError(msg)
+        except OSError as err:
+            msg = "installation target identity could not be verified"
+            raise UnsafeInstallPathError(msg) from err
         return TargetInspection(
             canonical_target=str(target_path),
             exists=True,
             installed_tree_digest=digest,
             matches_recorded_baseline=matches,
+            directory_identity=identity,
         )
 
     def stage(

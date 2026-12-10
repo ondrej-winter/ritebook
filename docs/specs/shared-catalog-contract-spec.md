@@ -305,7 +305,8 @@ change requires the version and compatibility decision specified above.
 
 The [shared kernel](../../src/ritebook/shared_kernel/) owns the pure rules and
 [their unit tests](../../tests/unit/shared_kernel/), including rejection without
-echoing malformed schema values. The owning workflow specs link to their
-adapter checks; the
+echoing malformed schema values. The [committed-index reader tests](../../tests/unit/adapters/outbound/test_committed_index.py)
+exercise the shared Git reader's regular-blob and size checks before reading
+index bytes (AC4, AC6). The owning workflow specs link to their adapter checks; the
 [installed-wheel provenance scenarios](../../tests/e2e/test_installation_provenance_workflow.py)
 exercise the binding across features.

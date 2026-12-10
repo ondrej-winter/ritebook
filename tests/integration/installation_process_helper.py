@@ -11,9 +11,11 @@ from unittest.mock import patch
 
 from ritebook.features.skill_installation.adapters.outbound import (
     FilesystemInstallationTransactionAdapter,
+    FilesystemSkillInstallerAdapter,
 )
 from ritebook.features.skill_installation.adapters.outbound.installation_transaction import adapter as transaction_io
-from ritebook.features.skill_installation.application.dtos import GeneratedStateFile
+from ritebook.features.skill_installation.adapters.outbound.tree_digest import canonical_tree_digest
+from ritebook.features.skill_installation.application.dtos import GeneratedStateFile, StagedSkillTree
 from ritebook.features.skill_installation.application.errors import (
     InstallationBusyError,
 )
@@ -49,10 +51,10 @@ def main(arguments: list[str]) -> int:
             lock_path=lock_path,
             journal_path=journal_path,
         ) as transaction:
+            installer = FilesystemSkillInstallerAdapter()
             transaction.replace_tree(
-                staged_path=str(staged_path),
-                target_path=str(target_path),
-                expected_digest=transaction.tree_digest(str(target_path)) if target_path.is_dir() else None,
+                staged_tree=_staged_tree(staged_path),
+                inspection=installer.inspect_target(installer.plan_target(str(target_path))),
             )
             ready_path.write_text("ready\n", encoding="utf-8")
             time.sleep(60)
@@ -91,13 +93,18 @@ def _interrupt_state_transition(mode: str, lock_path: str, journal_path: str, pa
             lock_path=lock_path, journal_path=journal_path, ownership_path=str(ownership)
         ) as transaction,
     ):
+        installer = FilesystemSkillInstallerAdapter()
         transaction.replace_tree(
-            staged_path=str(staged), target_path=str(target), expected_digest=transaction.tree_digest(str(target))
+            staged_tree=_staged_tree(staged), inspection=installer.inspect_target(installer.plan_target(str(target)))
         )
         prior_digest = f"sha256:{hashlib.sha256(ownership.read_bytes()).hexdigest()}"
         transaction.commit_state(
             (GeneratedStateFile(str(ownership), b"new state", private=True, expected_digest=prior_digest),)
         )
+
+
+def _staged_tree(path: Path) -> StagedSkillTree:
+    return StagedSkillTree(str(path), str(path), canonical_tree_digest(path))
 
 
 if __name__ == "__main__":

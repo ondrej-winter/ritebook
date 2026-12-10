@@ -19,6 +19,7 @@ from ritebook.features.skill_installation.application.dtos import (
     sync_target_id,
     target_comparison_parts,
 )
+from ritebook.features.skill_installation.application.dtos.target_path import LEGACY_PROJECT_STATE_DIRECTORY
 from ritebook.features.skill_installation.application.errors import (
     CommittedSkillMetadataMismatchError,
     DuplicateInstallTargetError,
@@ -286,9 +287,8 @@ class InstallFromRequirements(InstallFromRequirementsPort):
                 continue
 
             self._writer.replace_tree(
-                staged_path=staged.staged_path,
-                target_path=item.planned_target.canonical_target,
-                expected_digest=(inspection.installed_tree_digest if inspection.exists else None),
+                staged_tree=staged,
+                inspection=inspection,
             )
             entries.append(candidate)
             if inspection.exists:
@@ -413,16 +413,20 @@ def _preflight_requirements(
 
 def _reject_state_overlap(paths: SyncPaths, predictable: Sequence[str], bases: Sequence[str]) -> None:
     scope = "user configuration" if paths.user_scope else "project manifest or lockfile"
-    for state_file in (paths.requirements_file, paths.lockfile_path):
-        state_parts = target_comparison_parts(state_file)
+    reserved = [(paths.requirements_file, scope), (paths.lockfile_path, scope)]
+    if not paths.user_scope:
+        legacy = PurePath(paths.target_root, LEGACY_PROJECT_STATE_DIRECTORY)
+        reserved.append((str(legacy), "the legacy .ritebook directory"))
+    for path, label in reserved:
+        state_parts = target_comparison_parts(path)
         for target in predictable:
             target_parts = target_comparison_parts(str(PurePath(paths.target_root, target)))
             if _is_prefix(target_parts, state_parts) or _is_prefix(state_parts, target_parts):
-                msg = f"target {target} overlaps {scope}"
+                msg = f"target {target} overlaps {label}"
                 raise InvalidSkillReferenceError(msg)
         for base in bases:
             if _is_prefix(state_parts, target_comparison_parts(str(PurePath(paths.target_root, base)))):
-                msg = f"target base {base} overlaps {scope}"
+                msg = f"target base {base} overlaps {label}"
                 raise InvalidSkillReferenceError(msg)
 
 

@@ -56,7 +56,7 @@ def prepare_review_root(
     return root
 
 
-def create_review_branch(checkout: Path, preferred: str) -> str:
+def create_review_branch(checkout: Path, slug: str, timestamp: str) -> str:
     """Reserve a branch name across checkouts while Git creates the actual ref."""
     if fcntl is None:
         msg = "review branch allocation needs filesystem locking; use a supported POSIX platform"
@@ -70,14 +70,15 @@ def create_review_branch(checkout: Path, preferred: str) -> str:
             # the directory needs no durable reservation or stale lock cleanup.
             fcntl.flock(descriptor, fcntl.LOCK_EX)
             occupied = _review_branches(root)
-            branch = preferred
+            name_max = os.fpathconf(descriptor, "PC_NAME_MAX")
+            branch = _branch_name(slug, f"-{timestamp}", name_max)
             if branch in occupied:
-                alternative = f"{preferred}-{checkout.name.removeprefix('review-')}"
-                branch = alternative
-                suffix = 1
+                suffix = f"-{timestamp}-{checkout.name.removeprefix('review-')}"
+                branch = _branch_name(slug, suffix, name_max)
+                attempt = 1
                 while branch in occupied:
-                    suffix += 1
-                    branch = f"{alternative}-{suffix}"
+                    attempt += 1
+                    branch = _branch_name(slug, f"{suffix}-{attempt}", name_max)
             git_output(checkout, "switch", "-c", branch, failure="could not create the local review branch")
         finally:
             os.close(descriptor)
@@ -85,6 +86,18 @@ def create_review_branch(checkout: Path, preferred: str) -> str:
         msg = "could not allocate a local review branch; inspect the contribution root before retrying"
         raise ContributionGitError(msg) from err
     return branch
+
+
+def _branch_name(slug: str, suffix: str, name_max: int) -> str:
+    # Git's files ref backend appends .lock in the same directory. The slug
+    # and suffix are ASCII, so their character counts equal filename bytes.
+    if name_max > 0:
+        slug_limit = name_max - len(suffix) - len(".lock")
+        if slug_limit < 1:
+            msg = "contribution storage cannot represent a review branch name; choose a different contribution root"
+            raise ContributionGitError(msg)
+        slug = slug[:slug_limit]
+    return f"ritebook/{slug}{suffix}"
 
 
 def _review_branches(root: Path) -> set[str]:

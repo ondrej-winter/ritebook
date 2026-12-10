@@ -5,7 +5,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from ritebook.features.skill_installation.application.dtos import GeneratedStateFile
+    from ritebook.features.skill_installation.application.dtos import (
+        GeneratedStateFile,
+        StagedSkillTree,
+        TargetInspection,
+    )
 
 
 class SyncWriterPort(Protocol):
@@ -14,11 +18,10 @@ class SyncWriterPort(Protocol):
     def replace_tree(
         self,
         *,
-        staged_path: str,
-        target_path: str,
-        expected_digest: str | None,
+        staged_tree: StagedSkillTree,
+        inspection: TargetInspection,
     ) -> None:
-        """Revalidate and replace one target, without retaining batch backups."""
+        """Revalidate the staged tree and inspected target, then replace without batch backups."""
 
     def write_lockfile(self, candidate: GeneratedStateFile) -> None:
         """Atomically persist lock bytes without snapshot comparison or rollback."""

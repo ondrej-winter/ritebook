@@ -2351,6 +2351,25 @@ def test_argument_parser_escapes_control_characters_in_unknown_arguments() -> No
 @pytest.mark.parametrize(
     "argv",
     [
+        ["indexes", "add", "--source", "unused", "https://user:fixture-secret@example.invalid/skills"],
+        ["indexes", "https://example.invalid/skills?token=fixture-secret"],
+    ],
+)
+def test_argument_parser_does_not_echo_git_credentials_on_usage_errors(argv: list[str]) -> None:
+    stderr = StringIO()
+
+    assert (
+        run(argv, linter=FakeLinter(), publisher=FakePublisher(), stdout=StringIO(), stderr=stderr)
+        == ARGPARSE_USAGE_ERROR
+    )
+
+    assert "fixture-secret" not in stderr.getvalue()
+    assert "error:" in stderr.getvalue()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
         ["skills", "list", "--index", "BadAlias"],
         ["indexes", "add", "--source", "unused", "--alias", "BadAlias"],
         ["indexes", "update", "BadAlias"],

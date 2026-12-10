@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
+from ritebook.shared_kernel.strict_json import MAX_STRICT_JSON_INPUT_BYTES
 from tests.git_fixtures import committed_blob
 from tests.integration.conftest import GitRepository, run_git
 from tests.integration.sync_support import REFERENCE, create_sync_project
@@ -140,16 +144,35 @@ def test_contribution_targets_the_recorded_branch_after_source_default_changes(
     assert (checkout / "skills" / "code-review" / "guide.md").read_text() == "local overlapping edit\n"
 
 
-def test_contribution_reports_selection_when_bound_index_cannot_be_verified(
-    tmp_path: Path, git_repository: GitRepositoryFactory
+@pytest.mark.parametrize(
+    ("invalid_baseline", "diagnostic"),
+    [
+        ("index", "locked source index does not match"),
+        ("branch", "could not fetch recorded branch"),
+        ("revision", "locked source revision is unavailable"),
+    ],
+)
+def test_contribution_reports_selection_when_baseline_is_unverifiable(
+    tmp_path: Path, git_repository: GitRepositoryFactory, invalid_baseline: str, diagnostic: str
 ) -> None:
     root = tmp_path.resolve()
     project = create_sync_project(root, git_repository)
     project.sync().check_returncode()
     (project.target / "guide.md").write_text("local review edit\n")
     lock = json.loads(project.lockfile.read_bytes())
-    lock["skills"][0]["index_digest"] = f"sha256:{'0' * 64}"
-    project.lockfile.write_text(json.dumps(lock))
+    [entry] = lock["skills"]
+    if invalid_baseline == "branch":
+        run_git(project.upstream.path, "switch", "-c", "replacement-default")
+        run_git(project.upstream.path, "branch", "-D", entry["source_branch"].removeprefix("refs/heads/"))
+    else:
+        if invalid_baseline == "index":
+            # Keep the original digest so provenance failure takes precedence
+            # over attempting to parse the mismatched committed content.
+            (project.upstream.path / "ritebook-index.json").write_bytes(b"not a catalog\n")
+            entry["source_revision"] = project.upstream.commit_all("Replace the bound index")
+        else:
+            entry["source_revision"] = "1" * len(entry["source_revision"])
+        project.lockfile.write_text(json.dumps(lock))
     baseline = project.lockfile.read_bytes()
     review_root = root / "reviews"
 
@@ -167,9 +190,83 @@ def test_contribution_reports_selection_when_bound_index_cannot_be_verified(
 
     assert result.returncode == 1
     assert REFERENCE in result.stderr
+    assert diagnostic in result.stderr
     assert "reinstall" in result.stderr
     assert not review_root.exists()
     assert project.lockfile.read_bytes() == baseline
+
+
+def test_contribution_rejects_rewritten_history_without_a_shared_review_base(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    root = tmp_path.resolve()
+    project = create_sync_project(root, git_repository)
+    project.sync().check_returncode()
+    before_lock = project.lockfile.read_bytes()
+    [entry] = json.loads(before_lock)["skills"]
+    source = project.upstream.path
+    run_git(source, "branch", "preserved-installation-base", entry["source_revision"])
+    unrelated = run_git(source, "commit-tree", "HEAD^{tree}", "-m", "Rewrite source history").stdout.strip()
+    run_git(source, "update-ref", entry["source_branch"], unrelated, entry["source_revision"])
+    (project.target / "guide.md").write_text("local review edit\n")
+    reviews = root / "reviews"
+
+    result = project.cli(
+        "skills",
+        "contribute",
+        REFERENCE,
+        "--lockfile",
+        str(project.lockfile),
+        "--file",
+        str(project.requirements),
+        "--contribution-root",
+        str(reviews),
+    )
+
+    assert result.returncode == 1
+    assert "locked revision is not an ancestor of the recorded branch; restore history or reinstall" in result.stderr
+    assert not reviews.exists()
+    assert project.lockfile.read_bytes() == before_lock
+    assert run_git(source, "rev-parse", entry["source_branch"]).stdout.strip() == unrelated
+
+
+def test_contribution_rejects_oversized_committed_baseline_catalog(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    root = tmp_path.resolve()
+    project = create_sync_project(root, git_repository)
+    project.sync().check_returncode()
+    (project.target / "guide.md").write_text("local review edit\n")
+    index = project.upstream.path / "ritebook-index.json"
+    oversized = index.read_bytes().ljust(MAX_STRICT_JSON_INPUT_BYTES + 1)
+    index.write_bytes(oversized)
+    revision = project.upstream.commit_all("Record an oversized index")
+    lock = json.loads(project.lockfile.read_bytes())
+    [entry] = lock["skills"]
+    entry.update(source_revision=revision, index_digest=f"sha256:{hashlib.sha256(oversized).hexdigest()}")
+    before_lock = json.dumps(lock).encode()
+    project.lockfile.write_bytes(before_lock)
+    reviews = root / "reviews"
+
+    result = project.cli(
+        "skills",
+        "contribute",
+        REFERENCE,
+        "--lockfile",
+        str(project.lockfile),
+        "--file",
+        str(project.requirements),
+        "--contribution-root",
+        str(reviews),
+    )
+
+    assert result.returncode == 1
+    assert REFERENCE in result.stderr
+    assert "exceeds the 16 MiB size limit" in result.stderr
+    assert "republish" in result.stderr
+    assert "reinstall" in result.stderr
+    assert not reviews.exists()
+    assert project.lockfile.read_bytes() == before_lock
 
 
 def test_mode_only_difference_is_not_already_upstream(tmp_path: Path, git_repository: GitRepositoryFactory) -> None:

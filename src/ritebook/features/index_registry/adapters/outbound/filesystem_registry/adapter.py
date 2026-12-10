@@ -10,6 +10,7 @@ from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
+from ritebook.adapters.outbound.filesystem.regular_file import read_regular_file
 from ritebook.features.index_registry.adapters.outbound.cache_paths import (
     REGISTRY_LOCK_SUFFIX,
     canonical_registry_path,
@@ -20,7 +21,6 @@ from ritebook.features.index_registry.adapters.outbound.durable_directories impo
     ensure_durable_directory,
     sync_directory,
 )
-from ritebook.features.index_registry.adapters.outbound.regular_file import read_regular_file
 from ritebook.features.index_registry.application.dtos import (
     AliasOrigin,
     IndexSourceType,

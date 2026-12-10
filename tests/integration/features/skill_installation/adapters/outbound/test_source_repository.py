@@ -17,6 +17,7 @@ from ritebook.features.skill_installation.application.errors import (
     InstallationPersistenceError,
     SkillSourceResolutionError,
 )
+from ritebook.shared_kernel.strict_json import MAX_STRICT_JSON_INPUT_BYTES
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from tests.integration.conftest import GitRepositoryFactory
 
 REVISION = "a" * 40
+BLOB_ID = "b" * 40
 INDEX_CONTENT = b'{"schema_version":1,"skills":[]}'
 INDEX_DIGEST = f"sha256:{hashlib.sha256(INDEX_CONTENT).hexdigest()}"
 
@@ -36,9 +38,12 @@ class GitObjectRunner:
 
     def __call__(self, command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
         self.commands.append(list(command))
-        if "cat-file" in command:
+        if command[3:5] == ["cat-file", "-t"]:
             returncode = 1 if self.missing_revision else 0
             return subprocess.CompletedProcess(command, returncode, b"commit\n", b"")
+        if command[3] == "ls-tree":
+            entry = f"100644 blob {BLOB_ID} {len(self.committed_index)}\tritebook-index.json\0".encode()
+            return subprocess.CompletedProcess(command, 0, entry, b"")
         return subprocess.CompletedProcess(command, 0, self.committed_index, b"")
 
 
@@ -86,7 +91,8 @@ def test_source_repository_verifies_bound_commit_and_cleans_snapshot(
     repository = Path(index.source_cache_path or "")
     assert runner.commands == [
         ["git", "-C", str(repository), "cat-file", "-t", REVISION],
-        ["git", "-C", str(repository), "show", f"{REVISION}:ritebook-index.json"],
+        ["git", "-C", str(repository), "ls-tree", "-z", "-l", "--full-tree", REVISION, "--", "ritebook-index.json"],
+        ["git", "-C", str(repository), "cat-file", "blob", BLOB_ID],
     ]
 
 
@@ -133,6 +139,21 @@ def test_source_repository_rejects_cached_index_digest_mismatch_before_git(
     assert runner.commands == []
 
 
+def test_source_repository_rejects_oversized_cached_index_before_git(tmp_path: Path) -> None:
+    runner = GitObjectRunner()
+    content = b" " * (MAX_STRICT_JSON_INPUT_BYTES + 1)
+    index = registered_skill_index(tmp_path, index_digest=f"sha256:{hashlib.sha256(content).hexdigest()}")
+    Path(index.cached_index_path).write_bytes(content)
+
+    with (
+        pytest.raises(SkillSourceResolutionError, match=r"cached index exceeds the 16 MiB size limit"),
+        SourceRepositoryAdapter(runner).open_source(index),
+    ):
+        pytest.fail("oversized cached index was accepted")
+
+    assert runner.commands == []
+
+
 def test_source_repository_rejects_bound_commit_index_digest_mismatch(
     tmp_path: Path,
 ) -> None:
@@ -145,6 +166,31 @@ def test_source_repository_rejects_bound_commit_index_digest_mismatch(
         ),
     ):
         pytest.fail("unreachable")
+
+
+def test_source_repository_rejects_nonregular_committed_index_even_with_matching_digest(
+    tmp_path: Path,
+    git_repository: GitRepositoryFactory,
+) -> None:
+    repository = git_repository(tmp_path / "source")
+    link_target = "other-index.json"
+    (repository.path / "ritebook-index.json").symlink_to(link_target)
+    revision = repository.commit_all("Record an index link rather than a regular index")
+    content = link_target.encode()
+    index = registered_skill_index(
+        tmp_path,
+        source_type="local_git_repo",
+        source=str(repository.path),
+        source_revision=revision,
+        index_digest=f"sha256:{hashlib.sha256(content).hexdigest()}",
+    )
+    Path(index.cached_index_path).write_bytes(content)
+
+    with (
+        pytest.raises(SkillSourceResolutionError, match=r"regular file.*indexes update company-skills"),
+        SourceRepositoryAdapter().open_source(index),
+    ):
+        pytest.fail("nonregular committed index was accepted")
 
 
 def test_source_repository_rejects_unavailable_bound_commit_with_guidance(

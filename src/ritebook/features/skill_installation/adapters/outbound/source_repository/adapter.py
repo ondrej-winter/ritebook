@@ -10,6 +10,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
+from ritebook.adapters.outbound.filesystem.regular_file import read_regular_file
+from ritebook.adapters.outbound.git.committed_index import GitCommittedIndexError, read_committed_index
 from ritebook.adapters.outbound.git.tracked_tree import (
     GitTrackedTreeError,
     export_tracked_tree,
@@ -24,6 +26,7 @@ from ritebook.features.skill_installation.application.errors import (
     SkillSourceResolutionError,
 )
 from ritebook.shared_kernel import validate_portable_relative_posix_path
+from ritebook.shared_kernel.strict_json import MAX_STRICT_JSON_INPUT_BYTES
 
 if TYPE_CHECKING:
     from ritebook.features.skill_installation.application.dtos import InstallableSkill, RegisteredSkillIndex
@@ -119,10 +122,13 @@ class SourceRepositoryAdapter:
     def _verify_cached_index(self, index: RegisteredSkillIndex) -> None:
         repair = f"`ritebook indexes update {index.name} --force`"
         try:
-            content = Path(index.cached_index_path).read_bytes()
+            content = read_regular_file(Path(index.cached_index_path), limit=MAX_STRICT_JSON_INPUT_BYTES + 1)
         except OSError as err:
             msg = f"unable to read the cached index; run {repair} to regenerate it"
             raise SkillSourceResolutionError(msg) from err
+        if len(content) > MAX_STRICT_JSON_INPUT_BYTES:
+            msg = f"cached index exceeds the 16 MiB size limit; run {repair} to regenerate it"
+            raise SkillSourceResolutionError(msg)
         if _digest(content) != index.index_digest:
             msg = f"cached index digest mismatch; run {repair} to regenerate it"
             raise SkillSourceResolutionError(msg)
@@ -172,19 +178,12 @@ class SourceRepositoryAdapter:
         repository_path: Path,
         index: RegisteredSkillIndex,
     ) -> None:
-        result = self._runner(
-            [
-                "git",
-                "-C",
-                str(repository_path),
-                "show",
-                f"{index.source_revision}:ritebook-index.json",
-            ],
-        )
-        if result.returncode != 0:
-            msg = f"bound commit index is unavailable; restore it or run `ritebook indexes update {index.name}`"
-            raise SkillSourceResolutionError(msg)
-        if _digest(result.stdout) != index.index_digest:
+        try:
+            content = read_committed_index(repository_path, index.source_revision, runner=self._runner)
+        except GitCommittedIndexError as err:
+            msg = f"{err}; restore it or run `ritebook indexes update {index.name}` to revalidate the source"
+            raise SkillSourceResolutionError(msg) from err
+        if _digest(content) != index.index_digest:
             msg = f"bound commit index mismatch; run `ritebook indexes update {index.name}` to revalidate the source"
             raise SkillSourceResolutionError(msg)
 

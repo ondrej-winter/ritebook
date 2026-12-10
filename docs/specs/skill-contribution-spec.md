@@ -329,7 +329,7 @@ selection, Git review preparation, and the publisher and installation bridges.
 | AC6 | [Schema-v3 selection tests](../../tests/integration/features/skill_contribution/adapters/outbound/test_json_lockfile_reader.py) cover exact references, manifest resolution, and portable target identity. |
 | AC8 | [Installed-wheel workflows](../../tests/e2e/test_skill_contribution_workflow.py) exercise mixed review and landed results; [contribution orchestration tests](../../tests/unit/features/skill_contribution/) and [lockfile write tests](../../tests/integration/features/skill_installation/test_landed_reconciliation.py) cover persistence failure and retained review results. |
 | AC9 | [Personal sync integration tests](../../tests/integration/test_user_skill_sync.py) exercise home-relative contribution selection. |
-| AC10 | [Branch-allocation integration tests](../../tests/integration/features/skill_contribution/test_review_branch_allocation.py) verify packed and concurrently created Git refs. |
+| AC10 | [Branch-allocation integration tests](../../tests/integration/features/skill_contribution/test_review_branch_allocation.py) verify packed and concurrently created Git refs and preservation of the full timestamped name when a long single-skill path fits. |
 | AC3, AC5 | [Review workspace and catalog tests](../../tests/integration/features/skill_contribution/test_review_inputs_and_paths.py) exercise protected destinations and a separate consumer-repository override. Both these tests and the [installed-wheel grouped review](../../tests/e2e/test_skill_contribution_workflow.py) install an untouched skill with checkout attributes from the completed proposal. |
 
 #### Commands and validation

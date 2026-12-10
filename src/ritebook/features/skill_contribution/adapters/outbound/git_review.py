@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 from typing import TYPE_CHECKING
 
+from ritebook.adapters.outbound.git.committed_index import GitCommittedIndexError, read_committed_index
 from ritebook.adapters.outbound.git.tracked_tree import GitTrackedTreeError, export_tracked_tree
 from ritebook.features.skill_contribution.adapters.outbound.review_git_commands import git_output as _git
 from ritebook.features.skill_contribution.adapters.outbound.review_git_commands import run_git as _run_git
@@ -226,8 +227,8 @@ class GitReviewAdapter:
             _git_text(checkout, "config", "--get", key, failure="set Git user.name and user.email before retrying")
         entry = skills[0].entry
         timestamp = self._clock().astimezone(UTC).strftime("%Y%m%d%H%M%S")
-        slug = re.sub(r"[^A-Za-z0-9-]+", "-", entry.skill_path).strip("-")[:80] if len(skills) == 1 else "skills"
-        branch = create_review_branch(checkout, f"ritebook/{slug}-{timestamp}")
+        slug = re.sub(r"[^A-Za-z0-9-]+", "-", entry.skill_path).strip("-") if len(skills) == 1 else "skills"
+        branch = create_review_branch(checkout, slug, timestamp)
         stage_review_files(checkout, skills, index_name=_INDEX_NAME, revision=workspace.locked_revision)
         message = (
             f"Update {entry.skill_name} skill from Ritebook contribution"
@@ -350,13 +351,11 @@ def _fetch_source(repository: Path, entry: ContributionLockfileEntry) -> str:
 
 
 def _catalog_at(repository: Path, revision: str, *, expected_digest: str | None = None) -> tuple[SchemaV1Catalog, str]:
-    tree = _git(
-        repository, "ls-tree", "-z", revision, "--", _INDEX_NAME, failure="could not inspect the committed root index"
-    )
-    if not tree.startswith((b"100644 blob ", b"100755 blob ")):
-        msg = "committed root index is not a regular file; republish the source index and reinstall"
-        raise ContributionGitError(msg)
-    content = _git(repository, "show", f"{revision}:{_INDEX_NAME}", failure="could not read the committed root index")
+    try:
+        content = read_committed_index(repository, revision)
+    except GitCommittedIndexError as err:
+        msg = f"{err}; republish the source index and reinstall"
+        raise ContributionGitError(msg) from err
     digest = f"sha256:{hashlib.sha256(content).hexdigest()}"
     if expected_digest is not None and digest != expected_digest:
         msg = "locked source index does not match ritebook.lock; reinstall to regenerate verified provenance"

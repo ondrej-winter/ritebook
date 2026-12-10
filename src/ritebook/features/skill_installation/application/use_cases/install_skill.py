@@ -106,7 +106,7 @@ class InstallSkill(InstallSkillPort):
                 inspection = self._installer.inspect_target(
                     planned_target, recorded_digest=owner.installed_tree_digest if owner and not command.force else None
                 )
-                expected_digest = _replacement_digest(
+                _require_replaceable_target(
                     target=command.target,
                     inspection=inspection,
                     owner=owner,
@@ -119,9 +119,8 @@ class InstallSkill(InstallSkillPort):
                 )
                 try:
                     transaction.replace_tree(
-                        staged_path=staged.staged_path,
-                        target_path=planned_target.canonical_target,
-                        expected_digest=expected_digest,
+                        staged_tree=staged,
+                        inspection=inspection,
                     )
                     entry = _owned_entry(
                         reference=reference,
@@ -177,17 +176,15 @@ def _validate_committed_metadata(
         raise CommittedSkillMetadataMismatchError(skill.path)
 
 
-def _replacement_digest(
+def _require_replaceable_target(
     *,
     target: str,
     inspection: TargetInspection,
     owner: OwnedInstallation | None,
     force: bool,
-) -> str | None:
-    if not inspection.exists:
-        return None
-    if force:
-        return inspection.installed_tree_digest
+) -> None:
+    if not inspection.exists or force:
+        return
     if owner is None:
         raise UnmanagedInstallTargetError(target)
     if not inspection.matches_recorded_baseline:

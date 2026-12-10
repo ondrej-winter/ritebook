@@ -315,20 +315,27 @@ class StagedSkillTree:
 
 @dataclass(frozen=True)
 class TargetInspection:
-    """Current filesystem state for one planned installation target."""
+    """Transient identity and content of one planned installation target.
+
+    The directory identity is its device and inode, not part of generated state.
+    """
 
     canonical_target: str
     exists: bool
     installed_tree_digest: str | None = None
     matches_recorded_baseline: bool = False
+    directory_identity: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         """Validate target inspection output."""
         _require_non_empty(self.canonical_target, field_name="Canonical target")
-        if self.exists and self.installed_tree_digest is not None:
+        if self.exists and (self.installed_tree_digest is None or self.directory_identity is None):
+            msg = "Existing targets must report the tree digest and directory identity."
+            raise ValueError(msg)
+        if self.installed_tree_digest is not None:
             _require_index_digest(self.installed_tree_digest)
-        if not self.exists and self.installed_tree_digest is not None:
-            msg = "Missing targets must not report an installed tree digest."
+        if not self.exists and (self.installed_tree_digest is not None or self.directory_identity is not None):
+            msg = "Missing targets must not report a tree digest or directory identity."
             raise ValueError(msg)
         if self.matches_recorded_baseline and self.installed_tree_digest is None:
             msg = "A baseline match requires a verified current tree digest."

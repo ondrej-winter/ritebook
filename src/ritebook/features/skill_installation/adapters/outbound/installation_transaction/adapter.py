@@ -24,7 +24,6 @@ from ritebook.features.skill_installation.adapters.outbound.safe_filesystem impo
     same_directory,
     sync_directory_descriptor,
 )
-from ritebook.features.skill_installation.adapters.outbound.tree_digest import canonical_tree_digest
 from ritebook.features.skill_installation.application.errors import (
     InstallationBusyError,
     InstallationPersistenceError,
@@ -39,7 +38,11 @@ from .target_recovery import recover_targets
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
 
-    from ritebook.features.skill_installation.application.dtos import GeneratedStateFile
+    from ritebook.features.skill_installation.application.dtos import (
+        GeneratedStateFile,
+        StagedSkillTree,
+        TargetInspection,
+    )
 
 
 class StateWriter(Protocol):
@@ -151,10 +154,6 @@ class FilesystemInstallationTransaction:
         self._finished = False
         self._state_writer = state_writer
 
-    def tree_digest(self, target: str) -> str:
-        """Return the canonical digest of a managed target tree."""
-        return canonical_tree_digest(Path(target).expanduser())
-
     def validate_target(self, target_path: str) -> None:
         """Reject unsafe or reserved targets before staging creates directories."""
         self._require_disjoint_from_state(_require_safe_mutation_target(Path(target_path)))
@@ -162,13 +161,12 @@ class FilesystemInstallationTransaction:
     def replace_tree(
         self,
         *,
-        staged_path: str,
-        target_path: str,
-        expected_digest: str | None,
+        staged_tree: StagedSkillTree,
+        inspection: TargetInspection,
     ) -> None:
         """Replace or create a target while retaining its prior tree for rollback."""
-        staged = absolute_path(Path(staged_path))
-        target = _require_safe_mutation_target(Path(target_path))
+        staged = absolute_path(Path(staged_tree.staged_path))
+        target = _require_safe_mutation_target(Path(inspection.canonical_target))
         self._require_disjoint_from_state(target)
         with (
             open_verified_directory(
@@ -182,7 +180,10 @@ class FilesystemInstallationTransaction:
                 label=f"staging parent for {staged}",
             ) as staged_parent_fd,
         ):
-            proof = _capture_evidence(target_parent_fd, target, staged_parent_fd, staged, expected_digest)
+            proof = _capture_evidence(target_parent_fd, target, staged_parent_fd, staged, inspection)
+            if proof.candidate.digest != staged_tree.installed_tree_digest:
+                msg = "installation candidate changed after staging"
+                raise InstallationPersistenceError(msg)
             exists = proof.prior is not None
 
             backup = installation_backup_path(target, self._transaction_id)
@@ -553,17 +554,19 @@ def _require_safe_mutation_target(target: Path) -> Path:
 
 
 def _capture_evidence(
-    target_fd: int, target: Path, staged_fd: int, staged: Path, expected_digest: str | None
+    target_fd: int, target: Path, staged_fd: int, staged: Path, inspection: TargetInspection
 ) -> TargetEvidence:
     candidate = inspect_tree(staged_fd, staged)
     if candidate is None:
         msg = "staged installation tree is missing"
         raise InstallationPersistenceError(msg)
     prior = inspect_tree(target_fd, target)
-    if prior is not None and expected_digest is None:
+    if prior is not None and not inspection.exists:
         msg = f"target {target} exists without an expected tree digest"
         raise UnsafeInstallPathError(msg)
-    if (prior.digest if prior is not None else None) != expected_digest:
+    digest = prior.digest if prior is not None else None
+    identity = (prior.device, prior.inode) if prior is not None else None
+    if digest != inspection.installed_tree_digest or identity != inspection.directory_identity:
         msg = f"installation target changed after inspection: {target}"
         raise InstallationPersistenceError(msg)
     return TargetEvidence(candidate, prior)

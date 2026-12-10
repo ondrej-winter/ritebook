@@ -564,11 +564,13 @@ unmanaged targets. After reviewing or backing up valuable content in every
 declaration, use `--force` to establish verified baselines. Inspect interrupted-run
 artifacts before removing them; later syncs neither replay nor delete them.
 
-Existing `.ritebook/` files are ignored and left untouched. Before retiring old
-state, finish any pending recovery with the previous Ritebook version or inspect
-and reconcile it manually. A journal, transaction data, or sibling backup may be
-the only copy of prior content. Once no old operation or recovery is pending,
-remove only confirmed obsolete generated ledgers, lock files, and completed
+Existing `.ritebook/` files are ignored and left untouched. Project sync will not
+use the `.ritebook/` directory beside the manifest for a skill target or lockfile,
+even with `--force`. Before retiring old state, finish any pending recovery with
+the previous Ritebook version or inspect and reconcile it manually. A journal,
+transaction data, or sibling backup may be the only copy of prior content. Once
+no old operation or recovery is pending, remove only confirmed obsolete generated
+ledgers, lock files, and completed
 recovery artifacts; preserve unrelated files. Do not delete the whole directory
 without inspecting its contents. See the
 [installation specification](docs/specs/skill-installation-spec.md) for the full

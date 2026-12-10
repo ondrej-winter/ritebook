@@ -7,7 +7,11 @@ from typing import TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
-    from ritebook.features.skill_installation.application.dtos import GeneratedStateFile
+    from ritebook.features.skill_installation.application.dtos import (
+        GeneratedStateFile,
+        StagedSkillTree,
+        TargetInspection,
+    )
 
 
 class InstallationTransaction(Protocol):
@@ -19,11 +23,10 @@ class InstallationTransaction(Protocol):
     def replace_tree(
         self,
         *,
-        staged_path: str,
-        target_path: str,
-        expected_digest: str | None,
+        staged_tree: StagedSkillTree,
+        inspection: TargetInspection,
     ) -> None:
-        """Place a staged tree after revalidating the inspected target digest."""
+        """Revalidate the staged tree and inspected target before placement."""
 
     def commit_state(self, files: tuple[GeneratedStateFile, ...]) -> None:
         """Commit all generated-state candidates."""

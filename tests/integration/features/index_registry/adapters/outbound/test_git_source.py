@@ -10,8 +10,11 @@ from ritebook.features.index_registry.adapters.outbound import durable_directori
 from ritebook.features.index_registry.adapters.outbound.git import GitSourceAdapter
 from ritebook.features.index_registry.application.dtos import DeclaredIndex, IndexSourceType
 from ritebook.features.index_registry.application.errors import IndexSourceError
+from ritebook.shared_kernel.strict_json import MAX_STRICT_JSON_INPUT_BYTES
 from tests.git_fixtures import configure_fixture_remotes
 from tests.integration.conftest import GitRepositoryFactory, run_git
+
+_BLOB_ID = "c" * 40
 
 
 class RecordingRunner:
@@ -43,9 +46,21 @@ class RecordingRunner:
             stdout = self.revision + b"\n"
         elif "symbolic-ref" in command:
             stdout = b"refs/remotes/origin/main\n" if "refs/remotes/origin/HEAD" in command else b"refs/heads/main\n"
-        elif "show" in command:
+        elif "ls-tree" in command:
+            stdout = b"100644 blob " + _BLOB_ID.encode() + b" " + str(len(self.index_content)).encode()
+            stdout += b"\tritebook-index.json\0"
+        elif "cat-file" in command:
             stdout = self.index_content
         return subprocess.CompletedProcess(command, returncode, stdout, b"")
+
+
+def _read_committed_index_commands(path: str) -> list[list[str]]:
+    git = ["git", "-C", path]
+    revision = "a" * 40
+    return [
+        [*git, "ls-tree", "-z", "-l", "--full-tree", revision, "--", "ritebook-index.json"],
+        [*git, "cat-file", "blob", _BLOB_ID],
+    ]
 
 
 def test_git_source_adapter_accepts_local_git_repo(tmp_path: Path) -> None:
@@ -88,13 +103,7 @@ def test_git_source_adapter_accepts_local_git_repo(tmp_path: Path) -> None:
             "--verify",
             "refs/heads/main^{commit}",
         ],
-        [
-            "git",
-            "-C",
-            str(tmp_path),
-            "show",
-            f"{'a' * 40}:ritebook-index.json",
-        ],
+        *_read_committed_index_commands(str(tmp_path)),
     ]
 
 
@@ -129,6 +138,48 @@ def test_local_source_preserves_the_exact_canonical_branch(
 
     assert result.source_branch == f"refs/heads/{branch}"
     assert result.source_revision == revision
+
+
+@pytest.mark.parametrize("entry_type", ["directory", "symlink"])
+def test_source_rejects_an_index_entry_that_is_not_a_regular_file(
+    tmp_path: Path, git_repository: GitRepositoryFactory, entry_type: str
+) -> None:
+    source = git_repository(tmp_path / "source")
+    index = source.path / "ritebook-index.json"
+    if entry_type == "directory":
+        index.mkdir()
+        (index / "data").write_bytes(b"index entry")
+    else:
+        (source.path / "catalog.json").write_bytes(b"index entry")
+        index.symlink_to("catalog.json")
+    source.commit_all("Commit non-file index entry")
+
+    with pytest.raises(IndexSourceError, match=r"committed ritebook-index\.json must be a regular file"):
+        GitSourceAdapter().prepare_source(str(source.path), None)
+
+
+def test_source_rejects_an_oversized_committed_index(tmp_path: Path, git_repository: GitRepositoryFactory) -> None:
+    source = git_repository(tmp_path / "source")
+    with (source.path / "ritebook-index.json").open("wb") as stream:
+        stream.truncate(MAX_STRICT_JSON_INPUT_BYTES + 1)
+    source.commit_all("Commit oversized index")
+
+    with pytest.raises(IndexSourceError, match=r"committed ritebook-index\.json exceeds the 16 MiB size limit"):
+        GitSourceAdapter().prepare_source(str(source.path), None)
+
+
+def test_source_accepts_a_committed_index_at_the_exact_size_limit(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    source = git_repository(tmp_path / "source")
+    with (source.path / "ritebook-index.json").open("wb") as stream:
+        stream.truncate(MAX_STRICT_JSON_INPUT_BYTES)
+    revision = source.commit_all("Commit size-limit index")
+
+    candidate = GitSourceAdapter().prepare_source(str(source.path), None)
+
+    assert candidate.source_revision == revision
+    assert len(candidate.index_content) == MAX_STRICT_JSON_INPUT_BYTES
 
 
 def test_git_source_adapter_rejects_dirty_local_git_repo(tmp_path: Path) -> None:
@@ -182,13 +233,7 @@ def test_git_source_adapter_clones_git_url_to_hashed_cache(tmp_path: Path) -> No
             "--verify",
             "refs/remotes/origin/main^{commit}",
         ],
-        [
-            "git",
-            "-C",
-            result.source_cache_path,
-            "show",
-            f"{'a' * 40}:ritebook-index.json",
-        ],
+        *_read_committed_index_commands(result.source_cache_path),
     ]
 
 
@@ -319,13 +364,7 @@ def test_git_source_adapter_refreshes_existing_clone(tmp_path: Path) -> None:
             "--verify",
             "refs/remotes/origin/main^{commit}",
         ],
-        [
-            "git",
-            "-C",
-            str(clone_path),
-            "show",
-            f"{'a' * 40}:ritebook-index.json",
-        ],
+        *_read_committed_index_commands(str(clone_path)),
     ]
 
 
@@ -345,7 +384,8 @@ def test_git_source_adapter_reads_index_from_selected_revision(tmp_path: Path) -
 
     assert result.source_revision == "b" * 40
     assert result.index_content == b"committed bytes"
-    assert runner.commands[-1][-1] == f"{'b' * 40}:ritebook-index.json"
+    assert runner.commands[-2][-3:] == ["b" * 40, "--", "ritebook-index.json"]
+    assert runner.commands[-1][-1] == _BLOB_ID
 
 
 def test_git_source_adapter_rejects_unavailable_source_revision(tmp_path: Path) -> None:

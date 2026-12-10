@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from ritebook.features.index_registry.adapters.outbound.regular_file import read_regular_file
+from ritebook.adapters.outbound.filesystem.regular_file import read_regular_file
 from ritebook.features.index_registry.application.dtos import (
     CachedSkillSummary,
     PublishedIndex,

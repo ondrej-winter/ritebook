@@ -19,6 +19,7 @@ from ritebook.features.skill_installation.application.errors import (
     UnsafeInstallPathError,
 )
 from tests.integration.conftest import GitRepositoryFactory
+from tests.integration.installation_support import inspect_install_target, inspect_staged_tree
 from tests.integration.sync_support import REFERENCE, create_sync_project
 
 
@@ -323,9 +324,8 @@ def test_installation_transaction_commits_target_and_multiple_state_files(
         journal_path=str(tmp_path / ".ritebook" / "transaction.json"),
     ) as transaction:
         transaction.replace_tree(
-            staged_path=str(staged),
-            target_path=str(target),
-            expected_digest=None,
+            staged_tree=inspect_staged_tree(staged),
+            inspection=inspect_install_target(target),
         )
         transaction.commit_state(
             (
@@ -508,9 +508,8 @@ def test_transaction_rejects_symlink_ancestor_race_without_touching_outside(
 
         with pytest.raises(UnsafeInstallPathError, match=r"symlink|safely"):
             transaction.replace_tree(
-                staged_path=str(staged),
-                target_path=str(target),
-                expected_digest=None,
+                staged_tree=inspect_staged_tree(staged),
+                inspection=inspect_install_target(target),
             )
         target_root.unlink()
         displaced_root.rename(target_root)
@@ -568,9 +567,8 @@ def test_transaction_rejects_ancestor_swap_after_target_rename(
         ) as transaction,
     ):
         transaction.replace_tree(
-            staged_path=str(staged),
-            target_path=str(target),
-            expected_digest=None,
+            staged_tree=inspect_staged_tree(staged),
+            inspection=inspect_install_target(target),
         )
 
     assert list(outside.iterdir()) == []
@@ -905,9 +903,8 @@ def _replace_then_fail(
         journal_path=str(journal_path),
     ) as transaction:
         transaction.replace_tree(
-            staged_path=str(staged),
-            target_path=str(target),
-            expected_digest=(transaction.tree_digest(str(target)) if target.exists() else None),
+            staged_tree=inspect_staged_tree(staged),
+            inspection=inspect_install_target(target),
         )
         message = "injected"
         raise RuntimeError(message)
@@ -927,9 +924,8 @@ def _replace_and_commit(
         journal_path=str(journal_path),
     ) as transaction:
         transaction.replace_tree(
-            staged_path=str(staged),
-            target_path=str(target),
-            expected_digest=(transaction.tree_digest(str(target)) if target.exists() else None),
+            staged_tree=inspect_staged_tree(staged),
+            inspection=inspect_install_target(target),
         )
         transaction.commit_state(files)
 
@@ -950,9 +946,8 @@ def _replace_swap_ancestor_then_fail(
         journal_path=str(journal_path),
     ) as transaction:
         transaction.replace_tree(
-            staged_path=str(staged),
-            target_path=str(target),
-            expected_digest=transaction.tree_digest(str(target)),
+            staged_tree=inspect_staged_tree(staged),
+            inspection=inspect_install_target(target),
         )
         target_root.rename(displaced_root)
         target_root.symlink_to(outside, target_is_directory=True)
@@ -977,9 +972,8 @@ def _replace_swap_ancestor_then_commit(
         journal_path=str(journal_path),
     ) as transaction:
         transaction.replace_tree(
-            staged_path=str(staged),
-            target_path=str(target),
-            expected_digest=None,
+            staged_tree=inspect_staged_tree(staged),
+            inspection=inspect_install_target(target),
         )
         target_root.rename(displaced_root)
         target_root.symlink_to(outside, target_is_directory=True)

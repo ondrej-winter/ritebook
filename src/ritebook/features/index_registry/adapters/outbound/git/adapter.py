@@ -9,6 +9,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ritebook.adapters.outbound.git.committed_index import GitCommittedIndexError, read_committed_index
 from ritebook.adapters.outbound.git.tracked_tree import offline_git_environment
 from ritebook.features.index_registry.adapters.outbound import durable_directories
 from ritebook.features.index_registry.adapters.outbound.git.managed_paths import (
@@ -327,19 +328,11 @@ class GitSourceAdapter:
         except UnicodeDecodeError as err:
             msg = "git source revision is not a valid object ID"
             raise IndexSourceError(msg) from err
-        index_result = self._run(
-            [
-                "git",
-                "-C",
-                str(repository_path),
-                "show",
-                f"{source_revision}:ritebook-index.json",
-            ],
-        )
-        if not index_result.stdout:
-            msg = "committed ritebook-index.json is empty"
-            raise IndexSourceError(msg)
-        return source_revision, index_result.stdout
+        try:
+            content = read_committed_index(repository_path, source_revision, runner=self._runner)
+        except GitCommittedIndexError as err:
+            raise IndexSourceError(str(err)) from err
+        return source_revision, content
 
     def _canonical_branch(self, repository_path: Path) -> str:
         result = self._run(

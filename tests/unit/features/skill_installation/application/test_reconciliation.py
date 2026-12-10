@@ -1192,11 +1192,12 @@ class _Transaction:
     def replace_tree(
         self,
         *,
-        staged_path: str,
-        target_path: str,
-        expected_digest: str | None,
+        staged_tree: StagedSkillTree,
+        inspection: TargetInspection,
     ) -> None:
-        self.replace_calls.append((staged_path, target_path, expected_digest))
+        self.replace_calls.append(
+            (staged_tree.staged_path, inspection.canonical_target, inspection.installed_tree_digest)
+        )
 
     def write_lockfile(self, candidate: GeneratedStateFile) -> None:
         self.committed_files = (candidate,)
@@ -1279,6 +1280,7 @@ def _inspection(
         canonical_target=str(target.resolve(strict=False)),
         exists=exists,
         installed_tree_digest=digest,
+        directory_identity=(1, 1) if exists else None,
     )
 
 

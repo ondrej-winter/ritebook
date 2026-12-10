@@ -34,7 +34,12 @@ from ritebook.features.skill_installation.application.errors import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ritebook.features.skill_installation.application.dtos import GeneratedStateFile, InstalledTreeCheck
+    from ritebook.features.skill_installation.application.dtos import (
+        GeneratedStateFile,
+        InstalledTreeCheck,
+        StagedSkillTree,
+        TargetInspection,
+    )
 
 
 class FilesystemSyncWriterAdapter:
@@ -43,13 +48,12 @@ class FilesystemSyncWriterAdapter:
     def replace_tree(
         self,
         *,
-        staged_path: str,
-        target_path: str,
-        expected_digest: str | None,
+        staged_tree: StagedSkillTree,
+        inspection: TargetInspection,
     ) -> None:
         """Place a fully staged tree after revalidating the target."""
-        staged = absolute_path(Path(staged_path))
-        target = Path(FilesystemSkillInstallerAdapter().plan_target(target_path).canonical_target)
+        staged = absolute_path(Path(staged_tree.staged_path))
+        target = Path(FilesystemSkillInstallerAdapter().plan_target(inspection.canonical_target).canonical_target)
         if staged == target or staged in target.parents or target in staged.parents:
             msg = "staged and target trees must not overlap"
             raise UnsafeInstallPathError(msg)
@@ -58,11 +62,14 @@ class FilesystemSyncWriterAdapter:
                 open_verified_directory(target.parent, create=True, label=f"target parent for {target}") as target_fd,
                 open_verified_directory(staged.parent, create=False, label=f"staging parent for {staged}") as staged_fd,
             ):
-                canonical_tree_digest_at(staged_fd, staged.name, display_path=staged)
-                _revalidate_target(target, target_fd, expected_digest)
+                candidate_digest = canonical_tree_digest_at(staged_fd, staged.name, display_path=staged)
+                if candidate_digest != staged_tree.installed_tree_digest:
+                    msg = "installation candidate changed after staging"
+                    raise InstallationPersistenceError(msg)
+                _revalidate_target(target, target_fd, inspection)
                 require_directory_identity(target.parent, target_fd)
                 require_directory_identity(staged.parent, staged_fd)
-                _place_tree(staged, staged_fd, target, target_fd, had_prior=expected_digest is not None)
+                _place_tree(staged, staged_fd, target, target_fd, had_prior=inspection.exists)
         except OSError as err:
             msg = f"unable to replace installation target: {target}"
             raise InstallationPersistenceError(msg) from err
@@ -101,17 +108,22 @@ class FilesystemSyncWriterAdapter:
             raise LockfileReconciliationError(msg) from err
 
 
-def _revalidate_target(target: Path, parent_fd: int, expected: str | None) -> None:
-    exists = entry_metadata(parent_fd, target.name) is not None
-    if expected is None:
-        if exists:
+def _revalidate_target(target: Path, parent_fd: int, inspection: TargetInspection) -> None:
+    metadata = entry_metadata(parent_fd, target.name)
+    if not inspection.exists:
+        if metadata is not None:
             msg = f"target {target} exists without an expected tree digest"
             raise UnsafeInstallPathError(msg)
         return
-    if not exists:
+    if metadata is None:
         msg = f"inspected target is missing: {target}"
         raise InstallationPersistenceError(msg)
-    if canonical_tree_digest_at(parent_fd, target.name, display_path=target) != expected:
+    if (metadata.st_dev, metadata.st_ino) != inspection.directory_identity:
+        msg = f"installation target changed after inspection: {target}"
+        raise InstallationPersistenceError(msg)
+    digest = canonical_tree_digest_at(parent_fd, target.name, display_path=target)
+    visible = entry_metadata(parent_fd, target.name)
+    if digest != inspection.installed_tree_digest or visible is None or not os.path.samestat(metadata, visible):
         msg = f"installation target changed after inspection: {target}"
         raise InstallationPersistenceError(msg)
 

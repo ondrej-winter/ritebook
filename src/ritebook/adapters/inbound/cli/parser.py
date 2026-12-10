@@ -21,10 +21,14 @@ PUBLISH_SKILL_CHANGE_COMMAND = "publish-skill-change"
 
 
 class _TerminalSafeArgumentParser(argparse.ArgumentParser):
-    """Keep control characters from user input out of parser diagnostics."""
+    """Keep untrusted terminal controls and URL credentials out of usage errors."""
 
     @override
     def error(self, message: str) -> Never:
+        # argparse can quote rejected arguments before any feature validates them.
+        # A URL can carry secrets in its authority, query, or fragment.
+        if "://" in message:
+            message = "invalid arguments; see usage above for supported commands and options"
         super().error(escape_terminal_control_characters(message))
 
 

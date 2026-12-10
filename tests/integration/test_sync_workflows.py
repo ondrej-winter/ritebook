@@ -2,15 +2,22 @@ from __future__ import annotations
 
 import json
 import shutil
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
+from ritebook.cli import main
+from ritebook.features.skill_installation.adapters.outbound.filesystem_installer import FilesystemSkillInstallerAdapter
 from tests.integration.sync_support import REFERENCE, create_sync_project
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
+    from ritebook.features.skill_installation.application.dtos import (
+        InstallableSkill,
+        PlannedInstallTarget,
+        ResolvedSkillSource,
+        StagedSkillTree,
+    )
     from tests.integration.conftest import GitRepositoryFactory
     from tests.integration.sync_support import SyncProject
 
@@ -139,6 +146,75 @@ def test_direct_install_rejects_state_overlap_before_creating_staging_parents(
     assert not (state / "installation-transaction.json").exists()
 
 
+@pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize("change", ["target", "candidate"])
+def test_force_installation_rejects_changes_after_inspection_or_staging(
+    tmp_path: Path,
+    git_repository: GitRepositoryFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    change: str,
+    *,
+    direct: bool,
+) -> None:
+    project = create_sync_project(tmp_path, git_repository)
+    if direct:
+        ownership = tmp_path / "state" / "installations.json"
+        arguments = [
+            "skills",
+            "install",
+            REFERENCE,
+            "--target",
+            str(project.target),
+            "--registry-path",
+            str(project.registry),
+            "--installation-registry-path",
+            str(ownership),
+        ]
+    else:
+        ownership = project.lockfile
+        arguments = project.sync_arguments()
+    project.cli(*arguments).check_returncode()
+    prior_ownership = ownership.read_bytes()
+    for key, value in project.environment.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.chdir(project.consumer)
+    original_stage = FilesystemSkillInstallerAdapter.stage
+    original = tmp_path / "original-installed-tree"
+    expected_inode = project.target.stat().st_ino
+
+    def stage_with_change(
+        installer: FilesystemSkillInstallerAdapter,
+        *,
+        source: ResolvedSkillSource,
+        skill: InstallableSkill,
+        target: PlannedInstallTarget,
+    ) -> StagedSkillTree:
+        nonlocal expected_inode
+        live = Path(target.canonical_target)
+        if change == "target":
+            live.rename(original)
+            shutil.copytree(original, live)
+            expected_inode = live.stat().st_ino
+            assert not original.samefile(live)
+        staged = original_stage(installer, source=source, skill=skill, target=target)
+        if change == "candidate":
+            (Path(staged.staged_path) / "guide.md").write_text("unverified bytes\n")
+        return staged
+
+    monkeypatch.setattr(FilesystemSkillInstallerAdapter, "stage", stage_with_change)
+    status = main([*arguments, "--force"])
+
+    assert status == 1
+    diagnostic = capsys.readouterr().err
+    expected_diagnostic = "changed after inspection" if change == "target" else "changed after staging"
+    assert expected_diagnostic in diagnostic
+    assert "Traceback" not in diagnostic
+    assert project.target.stat().st_ino == expected_inode
+    assert (project.target / "guide.md").read_text() == "original verified guide\n"
+    assert ownership.read_bytes() == prior_ownership
+
+
 @pytest.mark.parametrize("ledger", ["conflicting", "malformed"])
 def test_sync_custom_lockfile_survives_relocation_and_ignores_legacy_artifacts(
     tmp_path: Path,
@@ -170,6 +246,57 @@ def test_sync_custom_lockfile_survives_relocation_and_ignores_legacy_artifacts(
     assert "unchanged 1" in result.stdout
     assert project.lockfile.read_bytes() == before
     assert {path.name: path.read_bytes() for path in (relocated / ".ritebook").iterdir()} == old
+
+
+@pytest.mark.parametrize("selection", ["target", "target-base", "lockfile", "lockfile-alias", "new-lockfile"])
+def test_project_sync_reserves_legacy_state_before_catalog_activation(
+    tmp_path: Path, git_repository: GitRepositoryFactory, selection: str
+) -> None:
+    project = create_sync_project(tmp_path, git_repository)
+    legacy = project.consumer / ".ritebook"
+    previous: dict[Path, bytes] = {}
+    lockfile = project.lockfile
+    if selection != "new-lockfile":
+        legacy.mkdir()
+        previous[legacy / "installation-transaction.json"] = b"unresolved legacy journal"
+        previous[legacy / "user-note.txt"] = b"unrelated user file"
+        for path, content in previous.items():
+            path.write_bytes(content)
+    if selection == "target":
+        project.requirements.write_text(f'[[skills]]\nname = "{REFERENCE}"\ntarget_path = ".ritebook"\n')
+    elif selection == "target-base":
+        project.requirements.write_text(
+            f'[targets]\nlegacy = ".ritebook"\n[[skills]]\nname = "{REFERENCE}"\ntarget = "legacy"\n'
+        )
+    else:
+        lockfile = legacy / "new.lock"
+        if selection == "lockfile-alias":
+            alias = project.consumer / "metadata"
+            alias.symlink_to(legacy, target_is_directory=True)
+            lockfile = alias / "new.lock"
+    before_registry = project.registry.read_bytes()
+    project.advance_source("Updated source must not activate\n")
+
+    result = project.cli(
+        "skills",
+        "sync",
+        "--force",
+        "--file",
+        str(project.requirements),
+        "--registry-path",
+        str(project.registry),
+        "--lockfile",
+        str(lockfile),
+    )
+
+    assert result.returncode == 1
+    assert "legacy .ritebook" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert project.registry.read_bytes() == before_registry
+    assert not project.target.exists()
+    assert not lockfile.exists()
+    assert {path: path.read_bytes() for path in legacy.rglob("*")} == previous
+    assert legacy.exists() is bool(previous)
 
 
 @pytest.mark.parametrize("force", [False, True])

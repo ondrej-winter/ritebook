@@ -291,6 +291,26 @@ def test_both_apis_accept_valid_frontmatter_at_the_exact_byte_limit(tmp_path: Pa
     assert explicit.validated_skill == ValidatedSkillFile("alpha", "Alpha skill.")
 
 
+def test_both_apis_report_missing_closing_delimiter_at_the_exact_byte_limit(tmp_path: Path) -> None:
+    skill_file = tmp_path / "alpha" / "SKILL.md"
+    skill_file.parent.mkdir()
+    prefix = b"---\nname: alpha\ndescription: Alpha skill.\n# "
+    skill_file.write_bytes(prefix + b"x" * (65_536 - len(prefix)))
+    adapter = FilesystemSkillHeaderDiscovery()
+    validator = ValidateSkillHeaders()
+
+    lint = LintSkills(header_discovery=adapter, header_validator=validator).execute(LintSkillsCommand(str(tmp_path)))
+    explicit = ValidateSkillFile(header_reader=adapter, header_validator=validator).execute(
+        ValidateSkillFileCommand(str(skill_file), "alpha")
+    )
+
+    message = "frontmatter must include a closing --- delimiter."
+    assert lint.validated_skills == ()
+    assert lint.issues == (SkillValidationIssue("alpha/SKILL.md", message),)
+    assert explicit.validated_skill is None
+    assert explicit.issues == (SkillValidationIssue(str(skill_file), message),)
+
+
 @pytest.mark.parametrize(
     "prefix",
     [b"---\nname: alpha\ndescription: Alpha skill.\n---\n", b"# No frontmatter\n"],

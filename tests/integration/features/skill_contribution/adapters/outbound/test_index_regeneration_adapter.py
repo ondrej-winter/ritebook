@@ -9,7 +9,7 @@ from ritebook.features.publisher.application.dtos import (
     PublishIndexValidationError,
     SkillPrecheckIssue,
 )
-from ritebook.features.publisher.application.errors import PublishIndexWriteError
+from ritebook.features.publisher.application.errors import PublishIndexDiscoveryError, PublishIndexWriteError
 from ritebook.features.skill_contribution.adapters.outbound.index_regeneration import (
     PublisherIndexRegeneratorAdapter,
 )
@@ -239,23 +239,43 @@ def test_index_regeneration_adapter_gives_lint_guidance_without_disclosing_valid
     assert "SKILL.md" not in detail
 
 
-def test_index_regeneration_adapter_converts_publisher_failure_without_details(
+def test_index_regeneration_adapter_gives_write_recovery_guidance_without_disclosing_details(
     tmp_path: Path,
 ) -> None:
     publisher = FakePublisher(
         failure=PublishIndexWriteError("private index output details"),
     )
 
+    workspace = contribution_workspace(tmp_path)
     with pytest.raises(
         ContributionIndexRegenerationError,
         match=("index regeneration could not be completed; contribution commit was not created"),
     ) as exc_info:
         PublisherIndexRegeneratorAdapter(publisher=publisher).regenerate_index(
             contribution_entry(),
-            contribution_workspace(tmp_path),
+            workspace,
         )
 
-    assert "private index output details" not in str(exc_info.value)
+    detail = str(exc_info.value)
+    assert str(Path(workspace.checkout_path) / "ritebook-index.json") in detail
+    assert "permissions" in detail
+    assert "shorten descriptions" in detail
+    assert "retry" in detail
+    assert "private index output details" not in detail
+
+
+def test_index_regeneration_adapter_points_discovery_failure_to_the_retained_catalog_root(tmp_path: Path) -> None:
+    publisher = FakePublisher(failure=PublishIndexDiscoveryError("private discovery details"))
+    workspace = contribution_workspace(tmp_path)
+
+    with pytest.raises(ContributionIndexRegenerationError, match="index regeneration could not be completed") as exc:
+        PublisherIndexRegeneratorAdapter(publisher=publisher).regenerate_index(contribution_entry(), workspace)
+
+    detail = str(exc.value)
+    assert str(Path(workspace.checkout_path) / "skills") in detail
+    assert "readable" in detail
+    assert "disk space" not in detail
+    assert "private discovery details" not in detail
 
 
 def contribution_entry(

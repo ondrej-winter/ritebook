@@ -132,8 +132,6 @@ def _read_frontmatter_lines(
                 if len(lines) > FRONTMATTER_CONTENT_START_LINE_INDEX and (lines[-1] == FRONTMATTER_DELIMITER):
                     _validate_remaining_utf8(file)
                     break
-                if byte_count == MAX_FRONTMATTER_BYTE_COUNT:
-                    return _frontmatter_size_error()
     except (OSError, UnicodeError) as err:
         msg = f"Unable to read discovered skill file: {skill_file}"
         raise SkillFileReadError(msg) from err

@@ -173,8 +173,8 @@ types, import contracts, non-E2E tests, package builds, and Docker E2E.
   The [CLI adapter tests](../../tests/unit/adapters/inbound/cli/test_adapter.py)
   cover argument handling, and the
   [publisher CLI integration tests](../../tests/integration/features/publisher/adapters/test_publish_cli.py)
-  cover the working-tree boundary, missing roots, and cleanup diagnostics (AC1,
-  AC3–AC4).
+  cover the working-tree boundary, missing roots, invalid output types, and
+  cleanup diagnostics (AC1, AC3–AC4).
 
 #### Commands and validation
 

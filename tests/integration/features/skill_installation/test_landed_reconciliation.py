@@ -3,7 +3,7 @@ import hashlib
 import json
 import os
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -47,7 +47,7 @@ def project(tmp_path: Path) -> _Project:
             ReconciliationIssue("local-changes", unrelated.target, "Unrelated change.", unrelated.requirement),
         ),
         str(lockfile),
-        requirements_file="skills.toml",
+        requirements_file="../project/config/skills.toml",
     )
     lockfile.write_bytes(document.content)
     skill_file = manifest.parent / selected.target / "SKILL.md"
@@ -154,14 +154,29 @@ def test_reconciliation_detects_changed_lockfile(project: _Project) -> None:
     assert project.lockfile.read_bytes() == concurrent
 
 
+def test_reconciliation_refuses_another_manifest_with_the_same_target_root(project: _Project) -> None:
+    other_manifest = project.manifest.with_name("other.toml")
+    other_manifest.write_bytes(project.manifest.read_bytes())
+    installed_before = (project.installed_skill / "SKILL.md").read_bytes()
+
+    with pytest.raises(InstallationPersistenceError, match=r"not replaced.*different requirements file"):
+        _reconcile(replace(project, manifest=other_manifest))
+
+    assert project.lockfile.read_bytes() == project.original_lock
+    assert (project.installed_skill / "SKILL.md").read_bytes() == installed_before
+
+
 @pytest.mark.parametrize(
     ("before", "after"),
     [
         (b'"schema_version": 3', b'"schema_version": 3.0'),
         (b'"state": "partial"', b'"state": []'),
         (b'"state": "partial"', b'"state": "partial", "state": "partial"'),
-        (b'"requirements_file": "skills.toml"', b'"requirements_file": "/machine/config/skills.toml"'),
-        (b'"requirements_file": "skills.toml"', b'"requirements_file": "bad\\nname.toml"'),
+        (
+            b'"requirements_file": "../project/config/skills.toml"',
+            b'"requirements_file": "/machine/config/skills.toml"',
+        ),
+        (b'"requirements_file": "../project/config/skills.toml"', b'"requirements_file": "bad\\nname.toml"'),
     ],
 )
 def test_reconciliation_rejects_malformed_lock_metadata(project: _Project, before: bytes, after: bytes) -> None:

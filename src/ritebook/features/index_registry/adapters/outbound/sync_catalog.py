@@ -52,11 +52,29 @@ class FilesystemSyncCatalogStorage:
     @contextmanager
     def stage_index(self, content: bytes) -> Generator[str]:
         """Expose exact index bytes without publishing a cache generation."""
-        with tempfile.TemporaryDirectory(prefix="ritebook-catalog-") as directory:
-            path = Path(directory) / "ritebook-index.json"
+        try:
+            scratch = tempfile.TemporaryDirectory(prefix="ritebook-catalog-")
+        except OSError as err:
+            msg = "unable to create a temporary workspace for a verified catalog"
+            raise IndexCacheError(msg) from err
+        failure: BaseException | None = None
+        try:
+            path = Path(scratch.name) / "ritebook-index.json"
             try:
                 path.write_bytes(content)
             except OSError as err:
                 msg = "unable to stage a verified catalog"
                 raise IndexCacheError(msg) from err
             yield str(path)
+        except BaseException as err:
+            failure = err
+            raise
+        finally:
+            try:
+                scratch.cleanup()
+            except OSError as err:
+                msg = f"unable to clean up verified catalog staging; inspect {scratch.name} before rerunning"
+                if failure is None:
+                    msg += "; the selected binding may already have advanced"
+                    raise IndexCacheError(msg) from err
+                failure.add_note(msg)

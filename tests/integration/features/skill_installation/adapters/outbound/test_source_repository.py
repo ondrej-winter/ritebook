@@ -208,6 +208,29 @@ def test_source_repository_rejects_unavailable_bound_commit_with_guidance(
         pytest.fail("unreachable")
 
 
+@pytest.mark.parametrize("override", ["GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"])
+def test_source_repository_rejects_an_object_only_in_a_callers_repository(
+    tmp_path: Path,
+    git_repository: GitRepositoryFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    override: str,
+) -> None:
+    registered = git_repository(tmp_path / "registered")
+    other = git_repository(tmp_path / "other")
+    (other.path / "ritebook-index.json").write_bytes(INDEX_CONTENT)
+    revision = other.commit_all("Record an index in a different repository")
+    index = registered_skill_index(
+        tmp_path, source_type="local_git_repo", source=str(registered.path), source_revision=revision
+    )
+    monkeypatch.setenv(override, str(other.path / ".git" / "objects"))
+
+    with (
+        pytest.raises(SkillSourceResolutionError, match="bound source commit is unavailable"),
+        SourceRepositoryAdapter().open_source(index),
+    ):
+        pytest.fail("an object outside the selected repository was accepted")
+
+
 def test_source_repository_reads_local_commit_without_mutating_repository(
     tmp_path: Path,
 ) -> None:

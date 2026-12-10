@@ -78,9 +78,22 @@ def export_tracked_tree(
 
 
 def offline_git_environment() -> dict[str, str]:
-    """Prevent object substitution and lazy remote retrieval while reading Git."""
+    """Use the selected Git repository and disable substitution and lazy retrieval."""
     environment = os.environ.copy()
-    for key in ("GIT_COMMON_DIR", "GIT_DIR", "GIT_WORK_TREE", "GIT_REPLACE_REF_BASE"):
+    # Hooks and tooling can export local repository selectors and an alternate index.
+    for key in (
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_NAMESPACE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    ):
         environment.pop(key, None)
     environment["GIT_NO_REPLACE_OBJECTS"] = "1"
     environment["GIT_NO_LAZY_FETCH"] = "1"

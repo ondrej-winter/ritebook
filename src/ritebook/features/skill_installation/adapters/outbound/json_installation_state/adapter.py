@@ -163,9 +163,6 @@ class JsonInstallationStateAdapter:
         if content is None:
             return InstallationStateSnapshot(entries=(), digest=None)
         snapshot = _parse_lockfile(path, content, requirements_file=requirements_file)
-        if snapshot.requirements_file != manifest_reference_for(Path(requirements_file), path):
-            msg = "lockfile was recorded for a different requirements file; select the matching manifest or lockfile"
-            raise LockfileManifestMismatchError(msg)
         return InstallationStateSnapshot(
             entries=tuple(entry for entry in snapshot.entries if entry.desired),
             digest=snapshot.digest,
@@ -283,12 +280,16 @@ def _parse_lockfile(path: Path, content: bytes, *, requirements_file: str) -> La
     except ValueError as err:
         msg = "ritebook.lock requires a portable requirements_file reference"
         raise InstallationPersistenceError(msg) from err
+    manifest = Path(requirements_file).expanduser().resolve(strict=False)
+    if recorded_manifest != manifest_reference_for(manifest, path):
+        msg = "lockfile was recorded for a different requirements file; select the matching manifest or lockfile"
+        raise LockfileManifestMismatchError(msg)
     issues = _parse_lock_issues(payload.get("issues"), path=path)
     skills = payload.get("skills")
     if not isinstance(skills, list):
         msg = f"ritebook.lock schema-v3 root is malformed: {path}"
         raise InstallationPersistenceError(msg)
-    root = requirements_target_root(Path(requirements_file).expanduser().resolve(strict=False))
+    root = requirements_target_root(manifest)
     parsed_entries = tuple(
         _lock_owned_from_json(entry, position=position, path=path, root=root) for position, entry in enumerate(skills)
     )

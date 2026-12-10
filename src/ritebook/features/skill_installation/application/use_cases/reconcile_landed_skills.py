@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from ritebook.features.skill_installation.application.dtos import InstallationStatus, InstalledTreeCheck
 from ritebook.features.skill_installation.application.errors import (
     InstallationPersistenceError,
+    LockfileManifestMismatchError,
     LockfileReconciliationError,
 )
 
@@ -37,7 +38,7 @@ class ReconcileLandedSkills:
         """Check every baseline, then replace the one selected lockfile."""
         try:
             candidate = self._replacement(command)
-        except InstallationPersistenceError as err:
+        except (InstallationPersistenceError, LockfileManifestMismatchError) as err:
             raise LockfileReconciliationError(str(err)) from err
         self._writer.write_reconciled_lockfile(
             candidate,

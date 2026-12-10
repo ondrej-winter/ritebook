@@ -17,6 +17,7 @@ from ritebook.features.skill_contribution.application.dtos import (
 )
 from ritebook.features.skill_contribution.application.errors import (
     ContributionGitError,
+    ContributionIndexRegenerationError,
     ContributionLockfileReadError,
     LandedContributionUpdateError,
     SkillContributionValidationError,
@@ -100,7 +101,7 @@ class ReviewScenario:
         self.calls.append("publish")
         assert entry.requirement == FIRST
         assert workspace == contribution_workspace()
-        if isinstance(self.failure, SkillContributionValidationError):
+        if isinstance(self.failure, (SkillContributionValidationError, ContributionIndexRegenerationError)):
             raise self.failure
 
     def commit(self, workspace: ContributionWorkspace, skills: tuple[ReviewSkill, ...]) -> PreparedContribution:
@@ -135,13 +136,19 @@ def test_group_publishes_once_and_reconciles_after_review_commit() -> None:
 
 
 @pytest.mark.parametrize(
-    "failure", [SkillContributionValidationError("validation failed"), ContributionGitError("commit failed")]
+    "failure",
+    [
+        SkillContributionValidationError("validation failed"),
+        ContributionIndexRegenerationError("publication failed"),
+        ContributionGitError("commit failed"),
+    ],
 )
 def test_group_does_not_update_lockfile_when_review_preparation_fails(failure: Exception) -> None:
     scenario = ReviewScenario()
     scenario.failure = failure
     with pytest.raises(type(failure), match=str(failure)):
         scenario.execute()
+    assert ("commit" in scenario.calls) == isinstance(failure, ContributionGitError)
     assert "reconcile" not in scenario.calls
 
 

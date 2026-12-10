@@ -700,7 +700,9 @@ builds, and Docker E2E. Report unavailable checks as unverified.
   replacing the live target or writing installation state.
 - For R1 (AC1), the [source adapter tests](../../tests/integration/features/skill_installation/adapters/outbound/test_source_repository.py)
   reject an oversized cached index before Git access and a nonregular committed
-  index even when its blob bytes match the recorded digest.
+  index even when its blob bytes match the recorded digest. They also verify that
+  inherited Git environment variables cannot substitute another object store for
+  the registered source.
 - For R9 and R12, the [target adapter tests](../../tests/integration/features/skill_installation/adapters/outbound/test_filesystem_installer.py)
   cover typed errors on denied target inspection. The
   [requirements reader tests](../../tests/integration/features/skill_installation/adapters/outbound/test_toml_requirements_reader.py)
@@ -723,6 +725,6 @@ builds, and Docker E2E. Report unavailable checks as unverified.
 | AC13 | [Sync integration tests](../../tests/integration/test_sync_workflows.py) and [installed-wheel contribution workflows](../../tests/e2e/test_skill_contribution_workflow.py) cover preserved edits, local review without `.ritebook/`, and explicit manifest selection for a dislocated lockfile. |
 | AC14 | Committed-header adapter and reconciliation tests cover invalid headers and a mismatch between the committed header and its index entry. |
 | AC15–AC18 | [Sync catalog integration tests](../../tests/integration/test_sync_catalogs.py) and the [installed-wheel sync workflow](../../tests/e2e/test_sync_catalog_workflow.py) exercise declaration-only and expanded conflicts, nonportable targets, project scope, and skip-refresh with real Git fixtures. |
-| AC19 | [Landed lockfile integration tests](../../tests/integration/features/skill_installation/test_landed_reconciliation.py) cover targeted updates, preserved unrelated state, concurrent changes, and failures before and after replacement. |
+| AC19 | [Landed lockfile integration tests](../../tests/integration/features/skill_installation/test_landed_reconciliation.py) cover targeted updates, preserved unrelated state, a manifest mismatch within the same target root, concurrent changes, and failures before and after replacement. |
 | AC20 | [Installed-wheel provenance tests](../../tests/e2e/test_installation_provenance_workflow.py) verify that direct install and sync preserve tracked bytes and executable modes despite Git export attributes. |
 | AC21 | [Personal sync integration tests](../../tests/integration/test_user_skill_sync.py) cover initialization, scope and path isolation (including hard-link aliases), multi-client installation and updates, and preserved edits. The [installed-wheel test](../../tests/e2e/test_sync_catalog_workflow.py) covers a personal manifest with a declared catalog and sync from different working directories. |

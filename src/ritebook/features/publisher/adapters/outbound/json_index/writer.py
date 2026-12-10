@@ -17,6 +17,10 @@ if TYPE_CHECKING:
     from ritebook.features.publisher.domain import SkillCatalog, SkillEntry
 
 
+class _InvalidIndexDestinationError(OSError):
+    """Report an allowlisted preflight error about the destination."""
+
+
 class JsonIndexWriter:
     """Write skill catalogs as schema v1 JSON index files."""
 
@@ -48,20 +52,22 @@ class JsonIndexWriter:
 
         if failure is not None:
             msg = f"Unable to write JSON skill index: {output_path}"
+            if isinstance(failure, _InvalidIndexDestinationError):
+                msg = f"{msg}; {failure}"
             raise PublishIndexWriteError(msg, temporary_filename=temporary_filename) from failure
 
 
 def _validate_destination(destination: Path) -> None:
     _reject_symlink_components(destination.parent)
     if not destination.parent.is_dir():
-        msg = "index output parent must be a directory"
-        raise OSError(msg)
+        msg = "the output parent must be an existing directory"
+        raise _InvalidIndexDestinationError(msg)
     if destination.is_symlink():
-        msg = "index output must not be a symlink"
-        raise OSError(msg)
+        msg = "the index must not be a symlink"
+        raise _InvalidIndexDestinationError(msg)
     if destination.exists() and not destination.is_file():
-        msg = "index output must be a regular file"
-        raise OSError(msg)
+        msg = "an existing index must be a regular file"
+        raise _InvalidIndexDestinationError(msg)
 
 
 def _reject_symlink_components(path: Path) -> None:
@@ -71,8 +77,8 @@ def _reject_symlink_components(path: Path) -> None:
             continue
         current /= part
         if current.is_symlink():
-            msg = "index output path must not contain symlinks"
-            raise OSError(msg)
+            msg = "the output directory path must not contain symlinks"
+            raise _InvalidIndexDestinationError(msg)
 
 
 def _create_staged_file(destination: Path) -> tuple[Path, int]:

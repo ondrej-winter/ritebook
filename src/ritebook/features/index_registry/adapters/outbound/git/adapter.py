@@ -423,17 +423,6 @@ def _source_exists(path: Path) -> bool:
 
 def _run_git(command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
     environment = offline_git_environment()
-    # Hooks and tooling can export local repository selectors and an alternate index.
-    for key in (
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_GRAFT_FILE",
-        "GIT_SHALLOW_FILE",
-        "GIT_NAMESPACE",
-        "GIT_IMPLICIT_WORK_TREE",
-    ):
-        environment.pop(key, None)
     environment["GIT_OPTIONAL_LOCKS"] = "0"
     environment["GIT_TERMINAL_PROMPT"] = "0"
     return subprocess.run(  # noqa: S603

@@ -6,6 +6,7 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
+from subprocess import CalledProcessError
 from typing import TYPE_CHECKING
 
 import pytest
@@ -150,6 +151,7 @@ def test_contribution_targets_the_recorded_branch_after_source_default_changes(
     assert project.sync().returncode == 0
     baseline = json.loads(project.lockfile.read_bytes())["skills"][0]
     project.advance_source("upstream overlapping edit\n")
+    recorded_tip = run_git(project.upstream.path, "rev-parse", "HEAD").stdout.strip()
     run_git(project.upstream.path, "switch", "-c", "new-default")
     project.advance_source("unrelated default branch edit\n")
     (project.target / "guide.md").write_text("local overlapping edit\n")
@@ -169,6 +171,23 @@ def test_contribution_targets_the_recorded_branch_after_source_default_changes(
     checkout = _checkout(result.stdout)
     assert run_git(checkout, "rev-parse", "HEAD^").stdout.strip() == baseline["source_revision"]
     assert (checkout / "skills" / "code-review" / "guide.md").read_text() == "local overlapping edit\n"
+    with pytest.raises(CalledProcessError) as merge_error:
+        run_git(
+            checkout,
+            "-c",
+            "user.name=Ritebook Integration",
+            "-c",
+            "user.email=ritebook-integration@example.invalid",
+            "-c",
+            "rerere.enabled=false",
+            "merge",
+            "--no-commit",
+            "--no-ff",
+            recorded_tip,
+        )
+    assert merge_error.value.returncode == 1
+    unresolved = run_git(checkout, "diff", "--name-only", "--diff-filter=U").stdout.splitlines()
+    assert unresolved == ["skills/code-review/guide.md"]
 
 
 @pytest.mark.parametrize(

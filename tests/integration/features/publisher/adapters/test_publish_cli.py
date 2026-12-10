@@ -204,6 +204,28 @@ def test_publish_reports_catalog_size_limit_without_replacing_index(
     assert not list(tmp_path.glob(".ritebook-index.json.*.tmp"))
 
 
+def test_publish_identifies_invalid_output_type_without_replacing_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _git(tmp_path, "init")
+    monkeypatch.chdir(tmp_path)
+    index = tmp_path / "ritebook-index.json"
+    index.mkdir()
+    marker = index / "notes.txt"
+    marker.write_bytes(b"not part of the catalog")
+
+    assert _publish(".") == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "ritebook-index.json" in captured.err
+    assert "regular file" in captured.err
+    assert marker.read_bytes() == b"not part of the catalog"
+    assert not list(tmp_path.glob(".ritebook-index.json.*.tmp"))
+
+
 def test_publish_reports_primary_failure_then_leftover_temporary_filename(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

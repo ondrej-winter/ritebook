@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 
@@ -21,6 +22,63 @@ from ritebook.features.skill_installation.application.dtos import (
 )
 from tests.integration.conftest import GitRepositoryFactory, run_git
 from tests.integration.sync_support import create_sync_project
+
+
+def test_sync_reports_catalog_staging_cleanup_failure_after_activation(
+    tmp_path: Path,
+    git_repository: GitRepositoryFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    project = create_sync_project(tmp_path.resolve(), git_repository)
+    for key in ("HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"):
+        monkeypatch.setenv(key, project.environment[key])
+    before = project.registry.read_bytes()
+    project.advance_source("A newer bound revision\n")
+    clean = TemporaryDirectory.cleanup
+    failed_paths: list[Path] = []
+
+    def fail_catalog_cleanup(directory: TemporaryDirectory[str]) -> None:
+        path = Path(directory.name)
+        if path.name.startswith("ritebook-catalog-"):
+            failed_paths.append(path)
+            msg = "raw test filesystem diagnostics"
+            raise OSError(msg)
+        clean(directory)
+
+    monkeypatch.setattr(TemporaryDirectory, "cleanup", fail_catalog_cleanup)
+
+    assert main(project.sync_arguments()) == 1
+    error = capsys.readouterr().err
+    assert len(failed_paths) == 1
+    assert "unable to clean up verified catalog staging" in error
+    assert str(failed_paths[0]) in error
+    assert "binding may already have advanced" in error
+    assert "raw test filesystem diagnostics" not in error
+    assert project.registry.read_bytes() != before
+    assert not project.target.exists()
+    assert not project.lockfile.exists()
+
+
+def test_catalog_cleanup_failure_does_not_replace_primary_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    primary = IndexRegistryBusyError("original registry error")
+
+    def fail_cleanup(_directory: TemporaryDirectory[str]) -> None:
+        msg = "raw test filesystem diagnostics"
+        raise OSError(msg)
+
+    monkeypatch.setattr(TemporaryDirectory, "cleanup", fail_cleanup)
+
+    with (
+        pytest.raises(IndexRegistryBusyError) as failure,
+        FilesystemSyncCatalogStorage().stage_index(b"verified bytes") as staged,
+    ):
+        raise primary
+
+    assert failure.value is primary
+    assert len(primary.__notes__) == 1
+    assert str(Path(staged).parent) in primary.__notes__[0]
+    assert "raw test filesystem diagnostics" not in primary.__notes__[0]
 
 
 def test_add_rejects_url_user_info_before_creating_registry_files(tmp_path: Path) -> None:

@@ -8,10 +8,15 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from ritebook.features.publisher.application.dtos import (
+    CANONICAL_INDEX_FILENAME,
     PublishIndexCommand,
     PublishIndexValidationError,
 )
-from ritebook.features.publisher.application.errors import PublisherError
+from ritebook.features.publisher.application.errors import (
+    PublisherError,
+    PublishIndexDiscoveryError,
+    PublishIndexWriteError,
+)
 from ritebook.features.skill_contribution.application.dtos import (
     ContributionSkillReference,
 )
@@ -49,9 +54,10 @@ class PublisherIndexRegeneratorAdapter(IndexRegeneratorPort):
         _validate_checkout_path(checkout_path)
         published_name = _published_name(checkout_path)
         skills_root = _published_skills_root(entry)
+        catalog_root = checkout_path / skills_root
         command = PublishIndexCommand(
             index_name=published_name,
-            skills_root=str(checkout_path / skills_root),
+            skills_root=str(catalog_root),
             published_skills_root=skills_root,
         )
         try:
@@ -60,16 +66,30 @@ class PublisherIndexRegeneratorAdapter(IndexRegeneratorPort):
         except PublishIndexValidationError as err:
             message = (
                 "skill validation failed during index regeneration; contribution commit was not created. "
-                f"Run 'ritebook skills lint --root PATH' with the retained catalog root {checkout_path / skills_root}. "
+                f"Run 'ritebook skills lint --root PATH' with the retained catalog root {catalog_root}. "
                 "Correct the invalid installed edit, or republish and reinstall an invalid source skill, then retry."
             )
             raise SkillContributionValidationError(message) from err
-        except PublisherError as err:
-            message = "index regeneration could not be completed; contribution commit was not created"
-            raise ContributionIndexRegenerationError(message) from err
-        except OSError as err:
-            message = "index regeneration could not be completed; contribution commit was not created"
-            raise ContributionIndexRegenerationError(message) from err
+        except (PublisherError, OSError) as err:
+            raise _regeneration_error(err, checkout_path, catalog_root) from err
+
+
+def _regeneration_error(
+    failure: PublisherError | OSError, checkout_path: Path, catalog_root: Path
+) -> ContributionIndexRegenerationError:
+    if isinstance(failure, PublishIndexDiscoveryError):
+        guidance = f"Check that the retained catalog root {catalog_root} exists and is readable, then retry."
+    elif isinstance(failure, PublishIndexWriteError):
+        index_path = checkout_path / CANONICAL_INDEX_FILENAME
+        guidance = (
+            f"Check write permissions and free space for the retained index path {index_path}. "
+            "For an oversized index, publish fewer skills or shorten descriptions before retrying."
+        )
+    else:
+        guidance = f"Inspect the retained checkout {checkout_path} and its index, then retry."
+    return ContributionIndexRegenerationError(
+        f"index regeneration could not be completed; contribution commit was not created. {guidance}"
+    )
 
 
 def _validate_checkout_path(checkout_path: Path) -> None:
@@ -95,7 +115,7 @@ def _reject_symlink_components(path: Path) -> None:
 
 
 def _published_name(checkout_path: Path) -> str:
-    index_path = checkout_path / "ritebook-index.json"
+    index_path = checkout_path / CANONICAL_INDEX_FILENAME
     try:
         if not index_path.is_file() or index_path.is_symlink():
             raise _index_read_error()

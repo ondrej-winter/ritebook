@@ -49,7 +49,7 @@ class GitSourceAdapter:
         registry_path: str | None = None,
     ) -> PreparedIndexSource:
         """Prepare a source for add-index."""
-        source_path = Path(source).expanduser()
+        source_path = _expand_source_path(source)
         if _source_exists(source_path):
             return self._local_source(source_path.absolute())
         _require_safe_git_url(source)
@@ -89,7 +89,7 @@ class GitSourceAdapter:
     ) -> PreparedIndexSource:
         """Refresh or rebuild a remembered source for update-index."""
         if source_type is IndexSourceType.LOCAL_GIT_REPO:
-            source_path = Path(source).expanduser()
+            source_path = _expand_source_path(source)
             if not _source_exists(source_path):
                 msg = "registered local Git repository is unavailable; restore it or register its new location"
                 raise IndexSourceError(msg)
@@ -403,6 +403,14 @@ def _require_safe_git_url(source: str) -> None:
         require_safe_persisted_source(source, IndexSourceType.GIT_URL.value)
     except ValueError as err:
         raise IndexSourceError(str(err)) from err
+
+
+def _expand_source_path(source: str) -> Path:
+    try:
+        return Path(source).expanduser()
+    except (OSError, RuntimeError) as err:
+        msg = "unable to resolve the local Git source path; use an absolute path or a known home directory"
+        raise IndexSourceError(msg) from err
 
 
 def _source_exists(path: Path) -> bool:

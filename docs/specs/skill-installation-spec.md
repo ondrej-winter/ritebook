@@ -701,6 +701,11 @@ builds, and Docker E2E. Report unavailable checks as unverified.
 - For R1 (AC1), the [source adapter tests](../../tests/integration/features/skill_installation/adapters/outbound/test_source_repository.py)
   reject an oversized cached index before Git access and a nonregular committed
   index even when its blob bytes match the recorded digest.
+- For R9 and R12, the [target adapter tests](../../tests/integration/features/skill_installation/adapters/outbound/test_filesystem_installer.py)
+  cover typed errors on denied target inspection. The
+  [requirements reader tests](../../tests/integration/features/skill_installation/adapters/outbound/test_toml_requirements_reader.py)
+  verify invalid UTF-8 produces a manifest diagnostic and sync refuses a
+  nonregular manifest without blocking or writing a lockfile.
 - The [landed reconciliation use case](../../src/ritebook/features/skill_installation/application/use_cases/reconcile_landed_skills.py)
   validates the selected schema-v3 snapshot and replaces only the lockfile. Its
   writer rechecks the inspected bytes and installed trees before replacement.

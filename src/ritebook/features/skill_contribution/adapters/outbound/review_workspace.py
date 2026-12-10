@@ -27,7 +27,11 @@ def prepare_review_root(
     provided: str | None, entry: ContributionLockfileEntry, installed_targets: tuple[str, ...], repository: Path
 ) -> Path:
     """Create the source namespace only after excluding installed and source trees."""
-    root = Path(provided or "~/.cache/ritebook/contributions").expanduser().absolute()
+    try:
+        root = Path(provided or "~/.cache/ritebook/contributions").expanduser().absolute()
+    except RuntimeError as err:
+        msg = "cannot resolve the review home directory; supply an explicit --contribution-root path"
+        raise UnsafeContributionPathError(msg) from err
     root /= hashlib.sha256(entry.source.encode()).hexdigest()[:16]
     for candidate in (*root.parents, root):
         if candidate.is_symlink() or (candidate.exists() and not candidate.is_dir()):

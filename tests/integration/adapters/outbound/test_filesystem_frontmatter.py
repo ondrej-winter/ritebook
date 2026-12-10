@@ -26,11 +26,10 @@ def test_parse_yaml_frontmatter_returns_mapping(tmp_path: Path) -> None:
     }
 
 
-def test_parse_yaml_frontmatter_rejects_missing_opening_delimiter(
-    tmp_path: Path,
-) -> None:
+@pytest.mark.parametrize("body", ["# Body\n", f"# Body\n{'x' * MAX_FRONTMATTER_BYTE_COUNT}"])
+def test_parse_yaml_frontmatter_rejects_missing_opening_delimiter(tmp_path: Path, body: str) -> None:
     skill_file = tmp_path / "SKILL.md"
-    skill_file.write_text("name: code-review\n---\n# Body\n", encoding="utf-8")
+    skill_file.write_text(f"name: code-review\n{body}", encoding="utf-8")
 
     frontmatter = parse_yaml_frontmatter(skill_file)
 

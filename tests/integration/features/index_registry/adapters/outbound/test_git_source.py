@@ -329,6 +329,29 @@ def test_git_refresh_declines_unrecognized_cache_path_before_dispatch(tmp_path: 
     assert runner.commands == []
 
 
+def test_git_refresh_refuses_a_managed_clone_with_an_external_object_store(tmp_path: Path) -> None:
+    registry = tmp_path / "indexes.json"
+    clone_path = _existing_managed_clone(tmp_path, registry)
+    alternates = clone_path / ".git" / "objects" / "info" / "alternates"
+    alternates.parent.mkdir(parents=True)
+    external_objects = tmp_path / "separate-object-store"
+    external_objects.mkdir()
+    alternates.write_text(f"{external_objects}\n", encoding="utf-8")
+    runner = RecordingRunner()
+
+    with pytest.raises(IndexSourceError, match="managed Git clone"):
+        GitSourceAdapter(runner).refresh_source(
+            source="git@example.com:company/skills.git",
+            source_type=IndexSourceType.GIT_URL,
+            source_cache_path=str(clone_path),
+            cache_root=str(tmp_path),
+            source_branch="refs/heads/main",
+            registry_path=str(registry),
+        )
+
+    assert runner.commands == []
+
+
 def test_git_source_adapter_refreshes_existing_clone(tmp_path: Path) -> None:
     registry = tmp_path / "indexes.json"
     clone_path = _existing_managed_clone(tmp_path, registry)

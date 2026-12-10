@@ -49,7 +49,7 @@ def normalize_portable_description(value: str, *, field_name: str) -> str:
 
 
 def escape_terminal_control_characters(value: str) -> str:
-    """Render terminal controls as deterministic visible ASCII escapes."""
+    """Render terminal controls and undecodable text as visible ASCII escapes."""
     return "".join(_escaped_character(character) for character in value)
 
 
@@ -68,7 +68,8 @@ def _is_unicode_surrogate(character: str) -> bool:
 
 
 def _escaped_character(character: str) -> str:
-    if not _is_terminal_control(character):
+    # Surrogate-escaped filesystem paths can otherwise emit raw terminal bytes.
+    if not _is_non_portable_character(character):
         return character
     named_escape = {
         "\t": r"\t",

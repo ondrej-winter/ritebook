@@ -16,8 +16,7 @@ if TYPE_CHECKING:
     from typing import BinaryIO
 
 FRONTMATTER_DELIMITER = "---"
-FRONTMATTER_START_LINE_INDEX = 0
-FRONTMATTER_CONTENT_START_LINE_INDEX = FRONTMATTER_START_LINE_INDEX + 1
+FRONTMATTER_CONTENT_START_LINE_INDEX = 1
 MAX_FRONTMATTER_BYTE_COUNT = 64 * 1024
 
 
@@ -82,11 +81,6 @@ def parse_yaml_frontmatter(skill_file: Path) -> object | FrontmatterParseError:
     if isinstance(lines_or_error, FrontmatterParseError):
         return lines_or_error
     lines = lines_or_error
-    if not lines or lines[FRONTMATTER_START_LINE_INDEX] != FRONTMATTER_DELIMITER:
-        return FrontmatterParseError(
-            "frontmatter must start on the first line with ---.",
-        )
-
     closing_index = _closing_delimiter_index(lines)
     if closing_index is None:
         return FrontmatterParseError(
@@ -118,10 +112,14 @@ def _parse_unique_yaml(content: str) -> object:
 def _read_frontmatter_lines(
     skill_file: Path,
 ) -> list[str] | FrontmatterParseError:
-    lines: list[str] = []
-    byte_count = 0
     try:
         with skill_file.open("rb") as file:
+            opening = file.readline(MAX_FRONTMATTER_BYTE_COUNT + 1)
+            if len(opening) > MAX_FRONTMATTER_BYTE_COUNT or opening.rstrip(b"\r\n") != FRONTMATTER_DELIMITER.encode():
+                _validate_remaining_utf8(file, prefix=opening)
+                return FrontmatterParseError("frontmatter must start on the first line with ---.")
+            lines = [FRONTMATTER_DELIMITER]
+            byte_count = len(opening)
             while True:
                 remaining = MAX_FRONTMATTER_BYTE_COUNT - byte_count
                 raw_line = file.readline(remaining + 1)
@@ -142,8 +140,9 @@ def _read_frontmatter_lines(
     return lines
 
 
-def _validate_remaining_utf8(file: BinaryIO) -> None:
+def _validate_remaining_utf8(file: BinaryIO, *, prefix: bytes = b"") -> None:
     decoder = codecs.getincrementaldecoder("utf-8")()
+    decoder.decode(prefix)
     while chunk := file.read(8192):
         decoder.decode(chunk)
     decoder.decode(b"", final=True)

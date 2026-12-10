@@ -5,6 +5,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, cast
 
+from ritebook.adapters.outbound.filesystem.regular_file import read_regular_file
 from ritebook.features.index_registry.application.dtos import DeclaredIndex
 from ritebook.features.skill_installation.application.dtos import (
     SkillReference,
@@ -65,15 +66,14 @@ def _parse_indexes(value: object) -> tuple[DeclaredIndex, ...]:
 
 def _read_toml(requirements_file: str) -> dict[str, Any]:
     try:
-        with Path(requirements_file).open("rb") as file:
-            data = tomllib.load(file)
+        data = tomllib.loads(read_regular_file(Path(requirements_file)).decode("utf-8"))
     except FileNotFoundError as err:
         msg = f"requirements file does not exist: {requirements_file}"
         raise RequirementsReadError(msg) from err
     except OSError as err:
-        msg = f"requirements file cannot be read: {requirements_file}"
+        msg = f"requirements file must be a readable regular file: {requirements_file}"
         raise RequirementsReadError(msg) from err
-    except tomllib.TOMLDecodeError as err:
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as err:
         msg = f"requirements file is invalid TOML: {requirements_file}"
         raise RequirementsReadError(msg) from err
 

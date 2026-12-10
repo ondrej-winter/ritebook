@@ -41,6 +41,67 @@ def test_add_rejects_url_user_info_before_creating_registry_files(tmp_path: Path
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize(
+    ("option", "diagnostic"),
+    [
+        ("--source", "unable to resolve the local Git source path"),
+        ("--registry-path", "unable to resolve the selected index registry path"),
+        ("--cache-root", "unable to resolve the managed index cache namespace"),
+    ],
+)
+def test_add_reports_unresolvable_home_expansion_without_exposing_input(
+    tmp_path: Path, git_repository: GitRepositoryFactory, option: str, diagnostic: str
+) -> None:
+    project = create_sync_project(tmp_path.resolve(), git_repository, register=False)
+    unresolvable = "~ritebook-test-user-who-does-not-exist/catalog"
+    paths = {
+        "--source": str(project.upstream.path),
+        "--registry-path": str(project.registry),
+        "--cache-root": str(tmp_path / "cache"),
+    }
+    paths[option] = unresolvable
+    arguments = [value for pair in paths.items() for value in pair]
+
+    rejected = project.cli("indexes", "add", *arguments)
+
+    assert rejected.returncode != 0
+    assert diagnostic in rejected.stderr
+    assert "Traceback" not in rejected.stderr
+    assert unresolvable not in rejected.stderr
+    assert not project.registry.exists()
+
+
+def test_force_add_rejects_malformed_catalog_with_republish_guidance(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    project = create_sync_project(tmp_path.resolve(), git_repository, register=False)
+    cache = tmp_path / "cache"
+    flags = ("--registry-path", str(project.registry), "--cache-root", str(cache))
+    arguments = ("indexes", "add", "--source", str(project.upstream.path), *flags)
+    added = project.cli(*arguments)
+    assert added.returncode == 0, added.stderr
+    original_registry = project.registry.read_bytes()
+    entry = json.loads(original_registry)["indexes"][0]
+    generation = Path(entry["cached_index_path"])
+    original_cache = generation.read_bytes()
+
+    catalog = project.upstream.path / "ritebook-index.json"
+    invalid = json.loads(catalog.read_bytes())
+    del invalid["skills"][0]["skill_file"]
+    catalog.write_text(json.dumps(invalid), encoding="utf-8")
+    project.upstream.commit_all("Remove a required catalog member")
+
+    rejected = project.cli(*arguments, "--force")
+
+    assert rejected.returncode != 0
+    assert "missing required members" in rejected.stderr
+    assert "Republish" in rejected.stderr
+    assert "indexes publish" in rejected.stderr
+    assert project.registry.read_bytes() == original_registry
+    assert generation.read_bytes() == original_cache
+    assert list(cache.rglob("ritebook-index.json")) == [generation]
+
+
 def test_refresh_uses_remembered_locator_after_managed_origin_is_removed(
     tmp_path: Path, git_repository: GitRepositoryFactory
 ) -> None:

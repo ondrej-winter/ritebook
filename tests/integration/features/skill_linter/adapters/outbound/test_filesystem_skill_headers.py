@@ -291,10 +291,15 @@ def test_both_apis_accept_valid_frontmatter_at_the_exact_byte_limit(tmp_path: Pa
     assert explicit.validated_skill == ValidatedSkillFile("alpha", "Alpha skill.")
 
 
-def test_both_apis_require_valid_utf8_after_the_closing_delimiter(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "prefix",
+    [b"---\nname: alpha\ndescription: Alpha skill.\n---\n", b"# No frontmatter\n"],
+    ids=["valid-header", "missing-header"],
+)
+def test_both_apis_require_valid_utf8_in_the_body(tmp_path: Path, prefix: bytes) -> None:
     skill_file = tmp_path / "alpha" / "SKILL.md"
     skill_file.parent.mkdir()
-    skill_file.write_bytes(b"---\nname: alpha\ndescription: Alpha skill.\n---\n# Invalid body: \xff\n")
+    skill_file.write_bytes(prefix + b"# Invalid body: \xff\n")
     adapter = FilesystemSkillHeaderDiscovery()
     validator = ValidateSkillHeaders()
 

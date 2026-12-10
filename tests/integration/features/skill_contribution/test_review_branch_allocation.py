@@ -1,4 +1,4 @@
-"""Verify that independent Git reviews do not reuse their push branch."""
+"""Verify independent Git review branch allocation and commit preparation."""
 
 from __future__ import annotations
 
@@ -8,9 +8,13 @@ from pathlib import Path
 from threading import Barrier
 from typing import TYPE_CHECKING
 
+import pytest
+
+from ritebook.features.skill_contribution.adapters.outbound import git_review
 from ritebook.features.skill_contribution.adapters.outbound.git_review import GitReviewAdapter
 from ritebook.features.skill_contribution.adapters.outbound.review_workspace import REVIEW_MARKER_NAME
 from ritebook.features.skill_contribution.application.dtos import ContributionWorkspace, ReviewSkill
+from ritebook.features.skill_contribution.application.errors import ContributionGitError
 from ritebook.features.skill_installation.adapters.outbound.filesystem_installer.adapter import snapshot_installed_skill
 from ritebook.features.skill_installation.adapters.outbound.tree_digest import (
     canonical_tree_digest,
@@ -90,6 +94,27 @@ def test_simultaneous_reviews_keep_distinct_branches(tmp_path: Path, git_reposit
     assert len(branches) == len(proposals)
     for (workspace, _), prepared in zip(proposals, results, strict=True):
         assert run_git(Path(workspace.checkout_path), "branch", "--show-current").stdout.strip() == prepared.branch_name
+
+
+def test_review_staging_io_failure_identifies_the_phase_and_preserves_the_base(
+    tmp_path: Path, git_repository: GitRepositoryFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = tmp_path / "reviews" / "review-first"
+    workspace, skills = _prepared_review(checkout, git_repository, contents="Review edit")
+    review = _review_adapter(lambda: _NOW)
+    raw_error = "low-level filesystem detail"
+
+    def fail_staging(*_args: object, **_kwargs: object) -> None:
+        raise OSError(raw_error)
+
+    monkeypatch.setattr(git_review, "stage_review_files", fail_staging)
+
+    with pytest.raises(ContributionGitError, match=r"stage.*checkout remains available") as err:
+        review.commit(workspace, skills)
+
+    assert raw_error not in str(err.value)
+    assert run_git(checkout, "rev-parse", "HEAD").stdout.strip() == workspace.locked_revision
+    assert (checkout / "skills" / "code-review" / "guide.md").read_text() == "Review edit"
 
 
 def _prepared_review(

@@ -31,7 +31,7 @@ RUN uv sync --frozen --only-group dev --no-install-project
 FROM python:3.13-slim AS consumer-builder
 
 COPY --from=uv /uv /uvx /usr/local/bin/
-COPY --from=wheel-builder /dist/ /dist/
+COPY --from=wheel-builder /dist/ritebook-*.whl /dist/
 
 ENV UV_LINK_MODE=copy
 

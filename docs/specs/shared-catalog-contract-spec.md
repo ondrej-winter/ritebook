@@ -309,4 +309,6 @@ echoing malformed schema values. The [committed-index reader tests](../../tests/
 exercise the shared Git reader's regular-blob and size checks before reading
 index bytes (AC4, AC6). The owning workflow specs link to their adapter checks; the
 [installed-wheel provenance scenarios](../../tests/e2e/test_installation_provenance_workflow.py)
-exercise the binding across features.
+exercise the binding across features. The [CLI adapter tests](../../tests/unit/adapters/inbound/cli/test_adapter.py)
+check that path diagnostics escape controls and undecodable filesystem bytes
+without losing ordinary Unicode (AC7).

@@ -138,7 +138,15 @@ class JsonContributionLockfileReader(ContributionSelectionPort):
 def _resolved_lockfile_path(lockfile_path: str | None) -> Path:
     if lockfile_path is None:
         return DEFAULT_LOCKFILE_PATH
-    return Path(lockfile_path).expanduser()
+    return _expand_path(lockfile_path, option="--lockfile")
+
+
+def _expand_path(value: str, *, option: str) -> Path:
+    try:
+        return Path(value).expanduser()
+    except RuntimeError as err:
+        msg = f"cannot resolve the home directory in {option}; supply an explicit path"
+        raise ContributionLockfileReadError(msg) from err
 
 
 def _parse_lock_records(payload: dict[str, object]) -> tuple[tuple[_ParsedEntry, ...], tuple[str, ...]]:
@@ -197,7 +205,7 @@ def _read_payload(path: Path) -> tuple[dict[str, object], str]:
 
 def _manifest_path(lockfile: Path, stored: object, provided: str | None) -> Path:
     if provided is not None:
-        manifest = Path(provided).expanduser().absolute()
+        manifest = _expand_path(provided, option="--file").absolute()
     elif lockfile.name == "ritebook.lock" and stored == "ritebook.toml":
         manifest = lockfile.with_name("ritebook.toml")
     elif isinstance(stored, str) and "/" in stored:
@@ -328,7 +336,8 @@ def _entry_from_json(entry: object, *, position: int) -> _ParsedEntry:
         if source_type == LOCAL_GIT_REPO_SOURCE_TYPE:
             msg = (
                 "local repository sources are not supported in shared ritebook.lock; "
-                "register the index from a Git URL and regenerate ritebook.lock"
+                "register the index from a Git URL, back up installed edits, and set aside the invalid lockfile. "
+                "Reinstall with ritebook skills sync to regenerate ritebook.lock"
             )
             raise ContributionLockfileReadError(msg)
         if source_type != "git_url":

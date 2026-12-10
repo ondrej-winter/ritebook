@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -8,6 +11,7 @@ from ritebook.features.skill_installation.adapters.outbound.toml_requirements im
 from ritebook.features.skill_installation.application.errors import (
     RequirementsReadError,
 )
+from tests.integration.sync_support import HELPER
 
 
 def test_toml_requirements_reader_reads_targets_and_skill_entries(
@@ -99,6 +103,33 @@ def test_toml_requirements_reader_rejects_invalid_toml(tmp_path: Path) -> None:
 
     with pytest.raises(RequirementsReadError, match="invalid TOML"):
         TomlRequirementsReader().read_requirements(str(requirements_file))
+
+
+def test_toml_requirements_reader_rejects_non_utf8_manifest(tmp_path: Path) -> None:
+    requirements_file = tmp_path / "ritebook.toml"
+    requirements_file.write_bytes(b"skills = []\n# \xff\n")
+
+    with pytest.raises(RequirementsReadError, match=r"invalid TOML: .*ritebook\.toml"):
+        TomlRequirementsReader().read_requirements(str(requirements_file))
+
+
+def test_sync_refuses_a_nonregular_manifest_without_blocking(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    manifest = tmp_path / "ritebook.toml"
+    os.mkfifo(manifest)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    result = subprocess.run(  # noqa: S603 - isolated source CLI with a temporary manifest.
+        [sys.executable, str(HELPER), "skills", "sync", "--file", str(manifest)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=5,
+    )
+
+    assert result.returncode == 1
+    assert "requirements file must be a readable regular file" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not (tmp_path / "ritebook.lock").exists()
 
 
 def test_toml_requirements_reader_rejects_unknown_root_fields(

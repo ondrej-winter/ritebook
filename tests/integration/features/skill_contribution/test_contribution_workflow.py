@@ -74,6 +74,33 @@ def test_landed_edit_advances_only_lockfile(tmp_path: Path, git_repository: GitR
     assert (project.target / "guide.md").read_text() == "landed edit\n"
 
 
+@pytest.mark.parametrize("override", ["--lockfile", "--file", "--contribution-root"])
+def test_contribution_reports_unresolvable_home_in_path_override(
+    tmp_path: Path, git_repository: GitRepositoryFactory, override: str
+) -> None:
+    root = tmp_path.resolve()
+    project = create_sync_project(root, git_repository)
+    project.sync().check_returncode()
+    (project.target / "guide.md").write_text("Review edit\n")
+    before = project.lockfile.read_bytes()
+    reviews = root / "reviews"
+    paths = {
+        "--lockfile": str(project.lockfile),
+        "--file": str(project.requirements),
+        "--contribution-root": str(reviews),
+    }
+    paths[override] = "~ritebook:nonexistent/path"
+
+    result = project.cli("skills", "contribute", REFERENCE, *(part for pair in paths.items() for part in pair))
+
+    assert result.returncode == 1, result.stdout
+    assert "ritebook: error:" in result.stderr
+    assert override in result.stderr
+    assert "Traceback" not in result.stderr
+    assert project.lockfile.read_bytes() == before
+    assert not reviews.exists()
+
+
 def test_dislocated_lockfile_uses_explicit_manifest_instead_of_decoy_targets(
     tmp_path: Path, git_repository: GitRepositoryFactory
 ) -> None:

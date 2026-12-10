@@ -229,7 +229,11 @@ class GitReviewAdapter:
         timestamp = self._clock().astimezone(UTC).strftime("%Y%m%d%H%M%S")
         slug = re.sub(r"[^A-Za-z0-9-]+", "-", entry.skill_path).strip("-") if len(skills) == 1 else "skills"
         branch = create_review_branch(checkout, slug, timestamp)
-        stage_review_files(checkout, skills, index_name=_INDEX_NAME, revision=workspace.locked_revision)
+        try:
+            stage_review_files(checkout, skills, index_name=_INDEX_NAME, revision=workspace.locked_revision)
+        except OSError as err:
+            msg = "could not stage the review files; the checkout remains available for inspection"
+            raise ContributionGitError(msg) from err
         message = (
             f"Update {entry.skill_name} skill from Ritebook contribution"
             if len(skills) == 1

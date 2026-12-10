@@ -2420,7 +2420,7 @@ def test_lint_skills_escapes_controls_in_diagnostics() -> None:
                 discovered_skill_count=1,
                 issues=[
                     SkillValidationIssue(
-                        skill_file="alpha\nforged/SKILL.md",
+                        skill_file="alpha\nforged\udc9b-é/SKILL.md",
                         message="invalid\x1b[31m description.",
                     ),
                 ],
@@ -2434,7 +2434,9 @@ def test_lint_skills_escapes_controls_in_diagnostics() -> None:
     assert exit_code == 1
     assert stderr.getvalue().count("\n") == 1
     assert "\x1b" not in stderr.getvalue()
-    assert stderr.getvalue() == (r"alpha\nforged/SKILL.md: invalid\x1b[31m description." + "\n")
+    actual = stderr.getvalue().encode("utf-8", errors="surrogateescape")
+    expected = (r"alpha\nforged\udc9b-é/SKILL.md: invalid\x1b[31m description." + "\n").encode()
+    assert actual == expected
 
 
 def test_lint_skills_translates_invalid_root_errors() -> None:

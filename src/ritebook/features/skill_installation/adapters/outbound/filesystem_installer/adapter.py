@@ -74,24 +74,29 @@ class FilesystemSkillInstallerAdapter:
     def inspect_target(self, target: PlannedInstallTarget, *, recorded_digest: str | None = None) -> TargetInspection:
         """Inspect one planned target without following symlinks or mutating it."""
         target_path = _safe_target_path(target.canonical_target)
-        if not (target_path.exists() or target_path.is_symlink()):
+        try:
+            metadata = target_path.lstat()
+        except FileNotFoundError:
             return TargetInspection(
                 canonical_target=str(target_path),
                 exists=False,
             )
-        if target_path.is_symlink():
+        except OSError as err:
+            msg = f"installation target cannot be inspected safely: {target_path}"
+            raise UnsafeInstallPathError(msg) from err
+        if stat.S_ISLNK(metadata.st_mode):
             msg = f"target {target.requested_target} is a symlink and is unsafe"
             raise UnsafeInstallPathError(msg)
-        if not target_path.is_dir():
+        if not stat.S_ISDIR(metadata.st_mode):
             msg = (
                 f"target {target.requested_target} is not a directory; "
                 "choose a different target or relocate the existing entry"
             )
             raise UnsafeInstallPathError(msg)
+        identity = (metadata.st_dev, metadata.st_ino)
         try:
-            identity = directory_identity(target_path)
             digest, matches = inspect_tree_baseline(target_path, recorded_digest)
-            if identity is None or directory_identity(target_path) != identity:
+            if directory_identity(target_path) != identity:
                 msg = f"installation target changed during inspection: {target_path}"
                 raise UnsafeInstallPathError(msg)
         except OSError as err:
@@ -278,7 +283,11 @@ def _safe_target_path(value: str) -> Path:
         require_portable_text(str(absolute), field_name="Canonical install target path")
     except ValueError as err:
         raise UnsafeInstallPathError(str(err)) from err
-    _require_no_symlink_components(target_path, value)
+    try:
+        _require_no_symlink_components(target_path, value)
+    except OSError as err:
+        msg = f"installation target cannot be inspected safely: {value}"
+        raise UnsafeInstallPathError(msg) from err
     require_unprotected_install_target(absolute)
     return absolute
 

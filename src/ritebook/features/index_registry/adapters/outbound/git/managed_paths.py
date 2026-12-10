@@ -94,13 +94,16 @@ def checked_clone_path(path: Path, source: str, registry_path: str | None) -> Pa
 
 
 def require_standalone_clone(path: Path) -> None:
-    """Refuse a Git directory that delegates metadata to another checkout."""
+    """Refuse a Git directory that delegates metadata or object storage."""
     metadata = path / ".git"
     require_owned_cache_path(metadata, path)
     if not metadata.is_dir() or (metadata / "commondir").exists(follow_symlinks=False):
         raise unavailable_clone()
-    for directory in ("logs", "objects", "refs"):
+    for directory in ("logs", "objects/info", "refs"):
         require_owned_cache_path(metadata / directory, path)
+    for filename in ("alternates", "http-alternates"):
+        if (metadata / "objects" / "info" / filename).exists(follow_symlinks=False):
+            raise unavailable_clone()
     for filename in ("config", "FETCH_HEAD", "packed-refs"):
         require_owned_cache_path(metadata / filename, path, regular_file=True)
 

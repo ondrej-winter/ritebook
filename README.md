@@ -133,8 +133,9 @@ Validate skill headers under an explicit skills root:
 uv run ritebook skills lint --root <path>
 ```
 
-`skills lint` finds visible `SKILL.md` candidates and reports invalid nested
-declarations and symlinked candidates without following symlinks.
+`skills lint` finds visible `SKILL.md` candidates. It reports invalid nested
+declarations and symlinked candidates without reading linked headers or
+traversing linked subtrees.
 
 A skill must be either `<skill>/SKILL.md` at the catalog root or
 `<collection>/<skill>/SKILL.md` one level below an implicit collection. Every

@@ -94,6 +94,23 @@ def test_filesystem_installer_rejects_symlinked_target_ancestor_during_planning(
     assert list(outside.iterdir()) == []
 
 
+def test_filesystem_installer_reports_target_permission_denial_during_planning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "restricted" / "code-review"
+    original_stat = Path.stat
+
+    def stat_with_denied_target(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == target:
+            raise PermissionError(errno.EACCES, "permission denied")
+        return original_stat(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", stat_with_denied_target)
+
+    with pytest.raises(UnsafeInstallPathError, match="installation target cannot be inspected safely"):
+        FilesystemSkillInstallerAdapter().plan_target(str(target))
+
+
 def test_filesystem_installer_inspects_missing_and_directory_targets(
     tmp_path: Path,
 ) -> None:

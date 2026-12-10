@@ -361,6 +361,7 @@ def test_json_lockfile_reader_rejects_local_sources(
 
     assert "Git URL" in str(exc_info.value)
     assert "regenerate ritebook.lock" in str(exc_info.value)
+    assert "ritebook skills sync" in str(exc_info.value)
     assert source not in str(exc_info.value)
 
 

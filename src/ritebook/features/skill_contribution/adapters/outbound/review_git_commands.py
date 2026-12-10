@@ -20,6 +20,7 @@ def run_git(repository: Path, *args: str, input_bytes: bytes | None = None) -> s
     environment = os.environ.copy()
     environment["GIT_TERMINAL_PROMPT"] = "0"
     environment["GIT_NO_REPLACE_OBJECTS"] = "1"
+    environment["GIT_NO_LAZY_FETCH"] = "1"
     for key in (
         "GIT_COMMON_DIR",
         "GIT_DIR",

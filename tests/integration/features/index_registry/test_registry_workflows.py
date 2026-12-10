@@ -5,6 +5,7 @@ import pytest
 
 from ritebook.cli import main
 from ritebook.features.index_registry.adapters.outbound.filesystem_registry import FilesystemIndexRegistry
+from ritebook.features.index_registry.adapters.outbound.filesystem_registry import adapter as registry_files
 from ritebook.features.index_registry.adapters.outbound.json_index import JsonIndexReader
 from ritebook.features.index_registry.application.dtos import CachedSkillSummary, ListSkillsCommand
 from ritebook.features.index_registry.application.errors import IndexRegistryBusyError
@@ -17,8 +18,82 @@ from ritebook.features.skill_installation.application.dtos import (
     RegisteredSkillIndex,
     ResolvedSkillSource,
 )
-from tests.integration.conftest import GitRepositoryFactory
+from tests.integration.conftest import GitRepositoryFactory, run_git
 from tests.integration.sync_support import create_sync_project
+
+
+def test_add_rejects_url_user_info_before_creating_registry_files(tmp_path: Path) -> None:
+    registry = tmp_path / "config" / "indexes.json"
+    result = main(
+        [
+            "indexes",
+            "add",
+            "--source",
+            "https://user@example.invalid/index",
+            "--registry-path",
+            str(registry),
+            "--cache-root",
+            str(tmp_path / "cache"),
+        ]
+    )
+    assert result != 0
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_refresh_uses_remembered_locator_after_managed_origin_is_removed(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    project = create_sync_project(tmp_path.resolve(), git_repository, register=False)
+    flags = ["--registry-path", str(project.registry), "--cache-root", str(tmp_path / "cache")]
+    assert main(["indexes", "add", "--source", project.upstream.path.as_uri(), *flags]) == 0
+    before = json.loads(project.registry.read_bytes())["indexes"][0]
+    run_git(Path(before["source_cache_path"]), "remote", "remove", "origin")
+    project.advance_source("New guide\n")
+    assert main(["indexes", "update", before["name"], *flags]) == 0
+    after = json.loads(project.registry.read_bytes())["indexes"][0]
+    assert after["source_revision"] != before["source_revision"]
+    assert after["source"] == before["source"]
+    assert main(["indexes", "add", "--source", after["source"], "--alias", "second-alias", *flags]) == 0
+    aliases = json.loads(project.registry.read_bytes())["indexes"]
+    assert aliases[1]["source_revision"] == after["source_revision"]
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+def test_post_replace_sync_failure_retains_both_bindings_for_retry(
+    tmp_path: Path,
+    git_repository: GitRepositoryFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    bulk: bool,
+) -> None:
+    project = create_sync_project(tmp_path.resolve(), git_repository, register=False)
+    flags = ["--registry-path", str(project.registry), "--cache-root", str(tmp_path / "cache")]
+    assert main(["indexes", "add", "--source", project.upstream.path.as_uri(), *flags]) == 0
+    before = json.loads(project.registry.read_bytes())["indexes"][0]
+    index = project.upstream.path / "ritebook-index.json"
+    index.write_bytes(index.read_bytes() + b"\n")
+    next_revision = project.upstream.commit_all("Change exact catalog bytes")
+    real_sync = registry_files.sync_directory
+
+    def fail_after_replacement(path: Path) -> None:
+        entry = json.loads(project.registry.read_bytes())["indexes"][0]
+        if entry["source_revision"] == next_revision:
+            msg = "injected registry directory sync failure"
+            raise OSError(msg)
+        real_sync(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(registry_files, "sync_directory", fail_after_replacement)
+        assert main(["indexes", "update", "--all" if bulk else before["name"], "--force", *flags]) != 0
+    assert "directory synchronization failed" in capsys.readouterr().err
+    after = json.loads(project.registry.read_bytes())["indexes"][0]
+    assert after["source_revision"] == next_revision
+    assert before["cached_index_path"] != after["cached_index_path"]
+    for entry in (before, after):
+        assert Path(entry["cached_index_path"]).is_file()
+        assert Path(entry["source_cache_path"]).is_dir()
+    assert main(["indexes", "update", before["name"], *flags]) == 0
 
 
 def test_relative_local_source_and_cache_root_survive_a_cwd_change(

@@ -583,12 +583,15 @@ targets and preserves existing directories until reviewed force replacement.
 Shared `ritebook.lock` files have no forced private mode; Ritebook rejects
 credential-bearing standard source URLs before writing.
 
-Shared `ritebook.lock` entries require catalog bindings from portable Git URLs.
-An index registered from a local repository path remains available for browsing
-and direct `skills install`, but `ritebook skills sync` rejects it before copying
-because machine-local paths are not commit-safe. To migrate, register the same
-published index from its Git URL, keeping the local alias when applicable, then
-rerun `ritebook skills sync` to regenerate the lockfile.
+Project declarations and schema-v3 lockfiles require portable remote Git URLs.
+Use HTTPS or SSH for a catalog shared across machines. Local paths and
+`file:` URLs support global browsing and direct install. Sync rejects both.
+To migrate, update the source in the manifest or replace its global registration
+with `indexes add --source <remote-url> --alias <alias> --force`. If both are
+present, use the same locator. If the lockfile already contains a `file:` URL,
+back up the lockfile and local skill edits, then set the rejected lockfile aside.
+Review the unmanaged targets
+reported by normal sync before choosing any force replacement.
 
 ### Sync personal skills across projects
 
@@ -649,6 +652,8 @@ requirements file. For personal skills, pass `--lockfile ~/.config/ritebook.lock
 the reference must identify one installed copy. If the manifest cannot be
 determined unambiguously, supply `--file`. Reviews use a fresh checkout under
 `~/.cache/ritebook/contributions` and preserve earlier checkouts and edits.
+Choose a custom contribution root outside installed skill trees, source
+repositories, managed Git state, and earlier review checkouts.
 
 ```bash
 uv run ritebook skills contribute platform-skills/code-review \
@@ -669,7 +674,9 @@ When an edited tree exactly matches the verified upstream skill, Ritebook update
 only that entry's lockfile baseline and leaves the installed files untouched.
 For changes that still need review, Ritebook starts a fresh checkout from the
 locked commit, applies only the selected reviewable edits, and validates the
-catalog once to regenerate `ritebook-index.json`. It creates a single local
+catalog once to regenerate `ritebook-index.json`. Unchanged descriptions come
+from their committed headers even when Git checkout attributes transform them.
+It creates a single local
 branch and commit that preserves exact file bytes and executable bits. Git
 cannot stage an empty directory. Remove it or add a file before contributing.
 The recorded branch remains the review target as it advances. Git surfaces

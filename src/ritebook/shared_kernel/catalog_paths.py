@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from ritebook.shared_kernel.identifiers import is_kebab_case_identifier
+from ritebook.shared_kernel.portable_paths import WINDOWS_RESERVED_NAMES
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -28,6 +29,7 @@ class CatalogPathValidationReason(StrEnum):
     MALFORMED_PATH = "malformed-path"
     INVALID_DEPTH = "invalid-depth"
     INVALID_SEGMENT = "invalid-segment"
+    NON_PORTABLE_SEGMENT = "non-portable-segment"
     DUPLICATE_PATH = "duplicate-path"
     MIXED_NODE = "mixed-node"
 
@@ -76,6 +78,11 @@ def validate_catalog_path(value: str) -> CatalogPath:
     if any(not is_kebab_case_identifier(part) for part in parts):
         raise CatalogPathValidationError(
             reason=CatalogPathValidationReason.INVALID_SEGMENT,
+            path=value,
+        )
+    if any(part in WINDOWS_RESERVED_NAMES for part in parts):
+        raise CatalogPathValidationError(
+            reason=CatalogPathValidationReason.NON_PORTABLE_SEGMENT,
             path=value,
         )
     if len(parts) == 1:
@@ -142,6 +149,8 @@ def _error_message(
         return f"Catalog path must contain one or two segments: {path!r}."
     if reason is CatalogPathValidationReason.INVALID_SEGMENT:
         return f"Catalog path contains a non-canonical identifier segment: {path!r}."
+    if reason is CatalogPathValidationReason.NON_PORTABLE_SEGMENT:
+        return f"Catalog path contains a non-portable segment: {path!r}."
     if reason is CatalogPathValidationReason.DUPLICATE_PATH:
         return f"Catalog contains duplicate skill path: {path!r}."
     return f"Catalog node cannot be both a root skill and a collection: {path!r} conflicts with {related_path!r}."

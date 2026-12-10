@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import stat
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ritebook.features.skill_installation.application.errors import (
+    InstallationPersistenceError,
     UnsafeInstallPathError,
 )
 
@@ -43,6 +45,11 @@ def open_verified_directory(
                     if not create:
                         raise
                     os.mkdir(part, dir_fd=descriptor)
+                    try:
+                        sync_directory_descriptor(descriptor)
+                    except OSError as err:
+                        msg = f"directory creation for {label} is visible but its durability was not confirmed"
+                        raise InstallationPersistenceError(msg) from err
                     child_descriptor = os.open(part, flags, dir_fd=descriptor)
                 os.close(descriptor)
                 descriptor = child_descriptor
@@ -111,8 +118,11 @@ def remove_entry(parent_fd: int, name: str, metadata: os.stat_result) -> None:
 
 def sync_directory_descriptor(descriptor: int) -> None:
     """Synchronize one directory descriptor where the platform supports it."""
-    with suppress(OSError):
+    try:
         os.fsync(descriptor)
+    except OSError as err:
+        if err.errno not in {errno.EINVAL, errno.ENOTSUP, errno.ENOSYS}:
+            raise
 
 
 def remove_path(path: Path, *, missing_parent_ok: bool = True) -> None:

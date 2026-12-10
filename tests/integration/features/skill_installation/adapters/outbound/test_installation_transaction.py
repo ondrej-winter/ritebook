@@ -1,4 +1,7 @@
+import errno
 import json
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -15,6 +18,74 @@ from ritebook.features.skill_installation.application.errors import (
 )
 from tests.integration.conftest import GitRepositoryFactory
 from tests.integration.sync_support import REFERENCE, create_sync_project
+
+
+def test_direct_install_translates_an_unresolvable_registry_home(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ritebook.cli import main  # noqa: PLC0415
+
+    target = tmp_path / "skill"
+    result = main(
+        [
+            "skills",
+            "install",
+            REFERENCE,
+            "--target",
+            str(target),
+            "--installation-registry-path",
+            "~ritebook-nonexistent-account/installation.json",
+        ]
+    )
+    assert result == 1
+    diagnostic = capsys.readouterr().err
+    assert "registry path" in diagnostic
+    assert "Traceback" not in diagnostic
+    assert not target.exists()
+
+
+def test_direct_install_rolls_back_after_ownership_directory_sync_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    ownership = state / "installations.json"
+    ownership.write_bytes(b"old ownership")
+    target = tmp_path / "skill"
+    target.mkdir()
+    (target / "guide").write_text("old skill")
+    staged = tmp_path / "candidate"
+    staged.mkdir()
+    (staged / "guide").write_text("new skill")
+    journal = state / "installation-transaction.json"
+    real_fsync = os.fsync
+    failed = False
+
+    def fail_ownership_sync_once(fd: int) -> None:
+        nonlocal failed
+        if not failed and stat.S_ISDIR(os.fstat(fd).st_mode) and ownership.read_bytes() == b"new ownership":
+            failed = True
+            raise OSError(errno.EIO, "simulated storage error")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail_ownership_sync_once)
+    candidate = GeneratedStateFile(
+        str(ownership), b"new ownership", private=True, expected_digest=_digest(b"old ownership")
+    )
+    with pytest.raises(InstallationPersistenceError, match="commit generated installation state"):
+        _replace_and_commit(
+            FilesystemInstallationTransactionAdapter(),
+            lock_path=state / "installation.lock",
+            journal_path=journal,
+            staged=staged,
+            target=target,
+            files=(candidate,),
+        )
+
+    assert failed
+    assert ownership.read_bytes() == b"old ownership"
+    assert (target / "guide").read_text() == "old skill"
+    assert not journal.exists()
 
 
 def test_direct_install_reports_journal_io_failure_and_preserves_prior_target(
@@ -554,12 +625,13 @@ def test_transaction_recovery_rejects_symlink_ancestor_and_retains_evidence(
 
 
 @pytest.mark.parametrize("live_candidate", [False, True])
-@pytest.mark.parametrize("had_prior", [False, True])
+@pytest.mark.parametrize(("had_prior", "backup_present"), [(False, False), (True, True), (True, False)])
 def test_v1_journal_recovers_only_when_live_candidate_does_not_need_removal(
     tmp_path: Path,
     *,
     live_candidate: bool,
     had_prior: bool,
+    backup_present: bool,
 ) -> None:
     state_root = tmp_path / ".ritebook"
     identifier = "a" * 32
@@ -567,7 +639,7 @@ def test_v1_journal_recovers_only_when_live_candidate_does_not_need_removal(
     target = tmp_path / "skills" / "code-review"
     backup = target.with_name(f".{target.name}.ritebook-{identifier}.previous")
     target.parent.mkdir(parents=True)
-    if had_prior:
+    if backup_present:
         backup.mkdir()
         (backup / "SKILL.md").write_text("old\n", encoding="utf-8")
     if live_candidate:
@@ -611,11 +683,12 @@ def test_v1_journal_recovers_only_when_live_candidate_does_not_need_removal(
         journal_path=str(journal_path),
         ownership_path=str(state_root / "installations.json"),
     )
-    if live_candidate:
+    if live_candidate or (had_prior and not backup_present):
         with pytest.raises(InstallationPersistenceError, match="interrupted installation recovery failed"), recovery:
             pass
-        assert (target / "SKILL.md").read_text() == "new\n"
-        if had_prior:
+        if live_candidate:
+            assert (target / "SKILL.md").read_text() == "new\n"
+        if backup_present:
             assert (backup / "SKILL.md").read_text() == "old\n"
         assert journal_path.is_file()
         return
@@ -632,9 +705,13 @@ def test_v1_journal_recovers_only_when_live_candidate_does_not_need_removal(
 
 
 @pytest.mark.parametrize("next_registry", ["installations.json", "other.json"])
+@pytest.mark.parametrize("state_sync_fails", [False, True])
 def test_installation_transaction_finalizes_interrupted_committed_state(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     next_registry: str,
+    *,
+    state_sync_fails: bool,
 ) -> None:
     state_root = tmp_path / ".ritebook"
     identifier = "a" * 32
@@ -682,11 +759,27 @@ def test_installation_transaction_finalizes_interrupted_committed_state(
     journal_path.chmod(0o600)
 
     adapter = FilesystemInstallationTransactionAdapter()
-    with adapter.open(
+    recovery = adapter.open(
         lock_path=str(state_root / "install.lock"),
         journal_path=str(journal_path),
         ownership_path=str(state_root / next_registry),
-    ):
+    )
+    if state_sync_fails:
+        real_fsync = os.fsync
+        state_directory = state_root.stat()
+
+        def fail_state_directory(fd: int) -> None:
+            if os.path.samestat(os.fstat(fd), state_directory):
+                raise OSError(errno.EIO, "simulated storage error")
+            real_fsync(fd)
+
+        monkeypatch.setattr(os, "fsync", fail_state_directory)
+        with pytest.raises(InstallationPersistenceError, match="manual recovery"), recovery:
+            pass
+        assert (backup / "SKILL.md").read_text() == "old\n"
+        assert journal_path.is_file()
+        return
+    with recovery:
         pass
 
     assert (target / "SKILL.md").read_text(encoding="utf-8") == "new\n"

@@ -146,6 +146,25 @@ def test_index_cache_recovers_abandoned_generation_before_next_write(
     assert not orphan_directory.exists()
 
 
+def test_cache_directory_sync_failure_preserves_the_referenced_generation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cache = FilesystemIndexCache()
+    options = {"name": "company-skills", "cache_root": str(tmp_path)}
+    previous = cache.write_index(content=b"old", index_digest=_digest(b"old"), preserve_path=None, **options)
+
+    def fail_directory_sync(_directory: Path) -> None:
+        msg = "injected generation directory synchronization failure"
+        raise OSError(msg)
+
+    monkeypatch.setattr(adapter, "sync_directory", fail_directory_sync)
+    with pytest.raises(IndexCacheError, match="unable to write"):
+        cache.write_index(content=b"new", index_digest=_digest(b"new"), preserve_path=previous, **options)
+    assert Path(previous).read_bytes() == b"old"
+    assert list(tmp_path.rglob("ritebook-index.json")) == [Path(previous)]
+
+
 def test_index_cache_continues_when_abandoned_generation_cleanup_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

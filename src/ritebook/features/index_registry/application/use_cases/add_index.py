@@ -16,6 +16,7 @@ from ritebook.features.index_registry.application.errors import (
     DuplicateIndexNameError,
     IndexCacheError,
     IndexRegistryError,
+    RegistryDurabilityError,
 )
 from ritebook.features.index_registry.application.ports import AddIndexPort
 
@@ -92,6 +93,9 @@ class AddIndex(AddIndexPort):
             )
             try:
                 registry.upsert(entry)
+            except RegistryDurabilityError:
+                # Either generation could be selected after a system crash.
+                raise
             except IndexRegistryError:
                 if existing is None or cached_index_path != existing.cached_index_path:
                     with suppress(IndexCacheError):

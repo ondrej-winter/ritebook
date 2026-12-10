@@ -8,12 +8,18 @@ from shutil import which
 
 import pytest
 
+from tests.git_fixtures import fixture_remote_url
+
 
 @dataclass(frozen=True)
 class GitRepository:
     """Temporary local Git repository for adapter integration tests."""
 
     path: Path
+
+    @property
+    def url(self) -> str:
+        return fixture_remote_url(self.path)
 
     def commit_all(self, message: str) -> str:
         """Commit all repository changes and return the resulting revision."""

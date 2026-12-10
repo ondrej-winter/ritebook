@@ -310,7 +310,7 @@ def test_filesystem_registry_replace_failure_preserves_previous_registry(
     assert list(tmp_path.glob(".indexes.json.*.tmp")) == []
 
 
-@pytest.mark.parametrize("missing_field", ["source_revision", "index_digest"])
+@pytest.mark.parametrize("missing_field", ["source_revision", "source_branch", "index_digest"])
 def test_filesystem_registry_rejects_legacy_entries_without_provenance(
     tmp_path: Path,
     missing_field: str,
@@ -324,9 +324,33 @@ def test_filesystem_registry_rejects_legacy_entries_without_provenance(
 
     with pytest.raises(
         IndexRegistryPersistenceError,
-        match="malformed",
+        match="indexes add",
     ):
         registry.get("company-skills", str(path))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("name", 123),
+        ("source_revision", int("1" * 40)),
+        ("skill_count", 1.5),
+        ("source_schema_version", True),
+        ("skill_count", "12"),
+        ("source", "git@example.test:some\nrepo"),
+        ("cached_index_path", "/cache/some\nindex"),
+        ("source_cache_path", "/cache/\ud800repo"),
+    ],
+)
+def test_registry_rejects_mistyped_or_nonportable_persisted_metadata(tmp_path: Path, field: str, value: object) -> None:
+    path = tmp_path / "indexes.json"
+    registry = FilesystemIndexRegistry()
+    registry.upsert(entry(), str(path))
+    payload = json.loads(path.read_bytes())
+    payload["indexes"][0][field] = value
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(IndexRegistryPersistenceError):
+        registry.list(str(path))
 
 
 def test_filesystem_registry_rejects_credential_bearing_persisted_source(

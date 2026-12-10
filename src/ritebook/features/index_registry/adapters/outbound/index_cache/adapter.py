@@ -11,6 +11,10 @@ from pathlib import Path
 from ritebook.features.index_registry.adapters.outbound.cache_paths import (
     registry_cache_root,
 )
+from ritebook.features.index_registry.adapters.outbound.durable_directories import (
+    ensure_durable_directory,
+    sync_directory,
+)
 from ritebook.features.index_registry.application.errors import DamagedIndexGenerationError, IndexCacheError
 
 SHA256_HEX_LENGTH = 64
@@ -63,12 +67,13 @@ class FilesystemIndexCache:
                     preserve_path=preserve_path,
                     candidate_path=str(path),
                 )
+            ensure_durable_directory(path.parent)
             if path.exists() and not force:
                 if path.read_bytes() != content:
                     msg = f"cached index generation does not match digest for {name}"
                     raise DamagedIndexGenerationError(msg)
+                sync_directory(path.parent)
                 return str(path)
-            path.parent.mkdir(parents=True, exist_ok=True)
             descriptor, temp_name = tempfile.mkstemp(
                 dir=path.parent,
                 prefix=f".{path.name}.",
@@ -80,6 +85,13 @@ class FilesystemIndexCache:
                 stream.flush()
                 os.fsync(stream.fileno())
             temp_path.replace(path)
+            try:
+                sync_directory(path.parent)
+            except OSError:
+                if str(path) != preserve_path:
+                    with suppress(OSError):
+                        path.unlink()
+                raise
         except OSError as err:
             msg = f"unable to write cached index for {name}"
             raise IndexCacheError(msg) from err

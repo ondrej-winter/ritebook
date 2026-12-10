@@ -3,7 +3,7 @@
 ## Status
 
 - State: Active
-- Revision: 2.8
+- Revision: 2.9
 - Acceptance basis: Existing registry, cache, and explicit recovery contract;
   maintainer-confirmed checkout-driven sync, refresh policy, and deferred
   binding activation for sync conflict checks.
@@ -212,8 +212,9 @@ Requirements:
   R5 before replacing the locally cached copy.
 - The cached bytes, `source_revision`, `index_digest`, and registry metadata form
   one coherent logical state.
-- If refresh, revision lookup, index read, validation, hashing, or persistence
-  fails, Ritebook keeps the previous coherent binding intact.
+- A failure before registry replacement keeps the previous binding intact.
+  If the replacement becomes visible but its directory fails to synchronize,
+  apply R6's retention and retry rules.
 - A forced Git URL update switches `source_cache_path` only after candidate index
   validation, cache synchronization, and registry replacement succeed. R6
   governs same-digest cache repair and cleanup of failed or superseded clones.
@@ -366,6 +367,14 @@ Registry provenance follows the
   synchronizes a uniquely named same-directory temporary registry file, then
   atomically replaces `indexes.json` so readers see a complete old or new entry.
   Preserve unrelated entries when updating a single alias.
+- Synchronize newly created cache and registry directory entries in their
+  parents, including the managed clone and its ancestors. After replacing a
+  cached index or the registry, synchronize the directory containing that
+  file. A later writer confirms the visible registry directory is synchronized
+  before cleaning up old generations.
+- A directory synchronization failure after registry replacement reports that
+  the replacement is visible and its durability is uncertain. Retain the
+  generations and clones needed by either binding so the operator can retry.
 - Before replacement, the temporary registry file receives POSIX mode `0600` where
   supported so newly written user-owned registry state is private.
 - Registry readers reject legacy entries containing standard-URL user-info and
@@ -414,8 +423,9 @@ Registry provenance follows the
   registry/cache binding until the candidate commit and index are validated and
   persisted coherently.
 - Registration records the canonical remote branch; normal refresh follows
-  that saved branch. Reading a bound commit does not require it to be checked
-  out. Rewritten refs do not invalidate an existing binding while its commit
+  that saved branch at the remembered source locator, even when the clone's
+  `origin` configuration has changed. Reading a bound commit does not require
+  checking it out. Rewritten refs do not invalidate an existing binding while its commit
   object remains available.
 - If a bound commit is not available in the managed clone, Ritebook may fetch the
   remembered source to recover that exact object. If recovery fails, downstream
@@ -435,6 +445,8 @@ Registry provenance follows the
 #### Local Git repository sources
 
 - Ritebook validates that the path appears to be a Git repository.
+- Select the requested repository independently of repository and index paths
+  exported by the caller. Inspect local status with Git's optional writes disabled.
 - Ritebook does not own or mutate the local repository. Registration requires
   a checked-out branch to record canonical retrieval metadata; refresh reads
   the saved branch without checking it out.
@@ -513,7 +525,8 @@ Failed to update 1 index(es): platform-skills
   alias as the qualified skill reference. The declaration supplies a portable
   remote Git URL and may specify a branch. Validate declarations before source
   access: require canonical aliases, reject credential-bearing URLs, local
-  paths, and executable Git transports, and apply R8 and the shared trust rules.
+  paths (including `file:` URLs), and executable Git transports, and apply R8
+  and the shared trust rules.
   A branch selects a Git branch, not a tag, commit, or arbitrary revision.
 - The selected requirements file defines the project scope. Its canonical path
   identifies the project bindings so a different checkout or selected file
@@ -581,7 +594,7 @@ Failed to update 1 index(es): platform-skills
 | AC2 | R1 | Add an invalid, dirty, unsafe-credential, duplicate-alias, or over-deep source, with and without `--force`. | Invalid sources fail before coherent state changes; duplicate aliases require explicit replacement; published names remain unchanged by local aliases. | Boundary and failure-path tests. |
 | AC3 | R2 | List an empty or populated registry. | Output is deterministic by local alias, includes remembered metadata, and prints the documented empty result without source mutation. | List-index application and CLI tests. |
 | AC4 | R3 | List all or one cached index, with and without descriptions, while sources are offline. | Verified cached skills render in deterministic tree order; unknown aliases fail; descriptions are opt-in; empty results print `No skills found`; no Git or raw `SKILL.md` reads occur. | List-skills application, cached-reader, and CLI tests. |
-| AC5 | R4 | Update one or all indexes, with and without `--force`, across successful and failing refresh, validation, or persistence paths. | Successful updates atomically replace the binding; forced Git URL updates use fresh managed clones and repair same-digest cache bytes; failures preserve the previous coherent state; superseded clones remain while referenced by another alias; `--all` continues deterministically and returns non-zero after reporting failures. | Update-index application, CLI, cache, Git-adapter, integration, and E2E tests. |
+| AC5 | R4, R6 | Update one or all indexes, with and without `--force`, and inject failures before and after registry replacement. | Successful updates atomically replace the binding. Force uses fresh managed clones and repairs same-digest cache bytes. Before replacement, failures preserve the previous binding. After replacement, directory synchronization failure reports uncertainty and retains both bindings' generations and clones. Superseded clones remain while another alias references them. `--all` continues and reports failures with a non-zero status. | Update-index application, CLI, cache, Git-adapter, integration, and E2E tests. |
 | AC6 | R5 | Add, update, or read publisher schema-v1 metadata. | The complete shared catalog contract is validated, publisher `index.name` is preserved, and local alias selection remains consumer-owned. | Publisher metadata and JSON-reader tests. |
 | AC7 | R6 | Write a candidate cache generation and registry replacement, including simulated failures, forced repair, and concurrent readers. | Cache generations remain content-addressed and immutable during ordinary writes; explicit force repair may replace damaged bytes with validated bytes at the same digest path; the synchronized registry file is the atomic commit record; failed candidates do not invalidate referenced state. | Filesystem registry and index-cache tests. |
 | AC8 | R7 | Register duplicate published names or skill names at distinct aliases or paths. | Distinct local aliases and catalog paths remain valid; only duplicate local aliases require refusal or explicit replacement. | Application and reader duplicate tests. |
@@ -605,8 +618,10 @@ None.
 
 ## Revision and Handoff Notes
 
-Revision `2.8` specifies recovery of ambiguous relative filesystem locations
-and the lifetime of a verified registry snapshot. The installation spec owns the
+Revision `2.9` defines the outcome when a registry replacement becomes visible
+but its durability cannot be confirmed. Verify directory synchronization for the
+managed clone, cached generation, and registry, and retention of both bindings
+on a post-replacement failure. The installation spec owns the
 [requirements-file syntax](skill-installation-spec.md#r2--requirements-and-portable-target-identity)
 and [sync CLI behavior](skill-installation-spec.md#r12--checkout-driven-sync-and-refresh-control).
 The publisher index and shared provenance contract do not change.
@@ -629,7 +644,7 @@ schema-v1 output is covered by the [publisher spec](publisher-spec.md).
 | AC1–AC6, AC8–AC9 | [Registry unit tests](../../tests/unit/features/index_registry/) exercise use cases and index parsing. [Registry integration tests](../../tests/integration/features/index_registry/) exercise real Git and filesystem boundaries. Use injected clocks to verify timestamps. |
 | AC7, AC13 | [Registry and cache adapter tests](../../tests/integration/features/index_registry/adapters/outbound/) exercise snapshot locking, isolated cache paths, commit failures, and interrupted cleanup. |
 | AC3–AC4, AC10 | [CLI adapter tests](../../tests/unit/adapters/inbound/cli/test_adapter.py) and [installed CLI workflows](../../tests/e2e/test_cli_workflows.py). |
-| AC4, AC5, AC7, AC10 | [Registry workflow tests](../../tests/integration/features/index_registry/test_registry_workflows.py) exercise a working-directory change, an unreadable generation during a batch, and writer contention during cache verification. |
+| AC4, AC5, AC7, AC9, AC10 | [Registry workflow tests](../../tests/integration/features/index_registry/test_registry_workflows.py) exercise working-directory and remote configuration changes, preflight before registry creation, failed directory synchronization after replacement, an unreadable generation during a batch, and writer contention during cache verification. |
 | AC12 | [Recovery integration tests](../../tests/integration/test_index_registry_recovery.py) and [installed CLI legacy recovery](../../tests/e2e/test_index_registry_recovery_workflow.py). |
 | AC14–AC18 | [Sync catalog integration tests](../../tests/integration/test_sync_catalogs.py) and the [installed-wheel sync workflow](../../tests/e2e/test_sync_catalog_workflow.py) exercise project scope, global conflicts, branch selection, exact reuse, and deferred activation. |
 

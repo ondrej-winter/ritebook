@@ -25,13 +25,6 @@ def require_portable_git_url(source: str) -> None:
                 and not (parsed.query or parsed.fragment)
             ):
                 return
-            if (
-                parsed.scheme == "file"
-                and parsed.path.startswith("/")
-                and parsed.netloc in {"", "localhost"}
-                and not (parsed.query or parsed.fragment)
-            ):
-                return
         elif source[1:3] not in {":/", ":\\"} and _REMOTE_GIT_LOCATOR.fullmatch(source):
             return
     msg = "Declared index source must be a Git URL, not a local path or executable Git transport."

@@ -13,6 +13,7 @@ class ContributionSelection:
     lockfile_path: str
     requirements_file: str
     lockfile_digest: str
+    installed_targets: tuple[str, ...]
 
 
 @dataclass(frozen=True)

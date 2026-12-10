@@ -24,6 +24,7 @@ from ritebook.features.skill_installation.application.dtos import (
     ReconciliationIssue,
     SyncPaths,
     direct_target_id,
+    require_lock_status,
     require_portable_manifest_reference,
     require_portable_sync_target,
     sync_target_id,
@@ -262,8 +263,11 @@ class JsonInstallationStateAdapter:
 
 
 def _resolved_path(value: str | None, *, default: Path) -> Path:
-    path = default if value is None else Path(value).expanduser()
-    return absolute_path(path)
+    try:
+        return absolute_path(default if value is None else Path(value))
+    except RuntimeError as err:
+        msg = "installation registry path refers to an unavailable home directory"
+        raise InstallationPersistenceError(msg) from err
 
 
 def _read_json_object(path: Path, *, content: bytes | None = None) -> tuple[dict[str, object], str]:
@@ -354,6 +358,7 @@ def _lock_owned_from_json(
         source = _required_str(entry, "source")
         source_type = _required_str(entry, "source_type")
         _require_portable_lock_source(source, source_type)
+        desired = _required_bool(entry, "desired")
         return OwnedInstallation(
             workflow=InstallationWorkflow.SYNC,
             requirement=_required_str(entry, "requirement"),
@@ -374,8 +379,8 @@ def _lock_owned_from_json(
                 entry,
                 "installed_tree_digest",
             ),
-            desired=_required_bool(entry, "desired"),
-            status=InstallationStatus(_required_str(entry, "status")),
+            desired=desired,
+            status=require_lock_status(_required_str(entry, "status"), desired=desired),
             target_ref=_required_str(entry, "target_ref") if "target_ref" in entry else None,
         )
     except (InstallationPersistenceError, TypeError, ValueError) as err:
@@ -446,6 +451,10 @@ def _ownership_entry_to_json(entry: OwnedInstallation) -> dict[str, object]:
 
 
 def _lock_entry_to_json(entry: OwnedInstallation) -> dict[str, object]:
+    try:
+        require_lock_status(entry.status.value, desired=entry.desired)
+    except ValueError as err:
+        raise InstallationPersistenceError(str(err)) from err
     return _common_entry_to_json(entry)
 
 

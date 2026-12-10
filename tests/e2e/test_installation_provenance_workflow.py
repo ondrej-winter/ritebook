@@ -263,7 +263,7 @@ def _publish_and_register_index(
             "indexes",
             "add",
             "--source",
-            published_repo.path.as_uri() if source_as_url else str(published_repo.path),
+            published_repo.url if source_as_url else str(published_repo.path),
             "--registry-path",
             str(registry_path),
             "--cache-root",
@@ -301,4 +301,4 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def _git_head(repository: Path) -> str:
-    return run_git(repository, "rev-parse", "HEAD").stdout.strip()
+    return run_git(repository, "rev-parse", "HEAD").strip()

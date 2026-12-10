@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from tests.contribution_git import committed_blob
 from tests.e2e.conftest import run_git
+from tests.git_fixtures import committed_blob
 
 CATALOG_SKILL_PATH = Path("software-development/code-review")
 SKILL_REFERENCE = "company-skills/software-development/code-review"
@@ -286,6 +286,15 @@ def test_grouped_contribution_commits_review_edits_and_reconciles_only_landed_ed
         assert after["testing"] == before["testing"]
     assert (targets / "testing" / "notes.md").read_text(encoding="utf-8") == "Already landed.\n"
     assert (targets / "documentation" / "notes.md").read_text(encoding="utf-8") == "Not selected.\n"
+    flags = ["--registry-path", str(registry_path)]
+    run_cli(["indexes", "add", "--source", str(proposal.checkout), "--alias", "proposal", *flags]).assert_success()
+    destination = tmp_path / "documented-skill-from-proposal"
+    run_cli(
+        ["skills", "install", "proposal/software-development/documentation", "--target", str(destination), *flags]
+    ).assert_success()
+    assert (destination / "SKILL.md").read_bytes() == committed_blob(
+        proposal.checkout, "skills/software-development/documentation/SKILL.md"
+    )
 
 
 @dataclass(frozen=True)
@@ -321,8 +330,10 @@ def _install_contribution_skill(
         source_skills_root / CATALOG_SKILL_PATH,
     )
     for name in additional_skills:
-        fixture_file = write_valid_skill(name, f"Helps with {name}.")
+        fixture_file = write_valid_skill(name, f"Helps with {name} and $Id$ tags.")
         shutil.copytree(fixture_file.parent, source_skills_root / CATALOG_SKILL_PATH.parent / name)
+    if additional_skills:
+        (source_repository.path / ".gitattributes").write_text("SKILL.md ident\n", encoding="utf-8")
 
     publish_result = run_cli(
         [
@@ -343,7 +354,7 @@ def _install_contribution_skill(
             "indexes",
             "add",
             "--source",
-            source_repository.path.as_uri(),
+            source_repository.url,
             "--registry-path",
             str(registry_path),
             "--cache-root",
@@ -450,7 +461,7 @@ def _replace_description(skill_file: Path, *, replacement: str) -> None:
 
 
 def _git_output(repository: Path, *arguments: str) -> str:
-    return run_git(repository, *arguments).stdout.strip()
+    return run_git(repository, *arguments).strip()
 
 
 def _assert_raw_review_blobs(checkout: Path, notes: Path) -> None:

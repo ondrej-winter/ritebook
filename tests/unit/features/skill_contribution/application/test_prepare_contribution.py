@@ -66,7 +66,13 @@ class ReviewScenario:
         assert lockfile_path is None
         assert requirements_file is None
         self.calls.append("select")
-        return ContributionSelection((self.primary, self.secondary), "ritebook.lock", "ritebook.toml", "digest")
+        return ContributionSelection(
+            (self.primary, self.secondary),
+            "ritebook.lock",
+            "ritebook.toml",
+            "digest",
+            (self.primary.target, self.secondary.target),
+        )
 
     @contextmanager
     def inspect(self, entries: tuple[ContributionLockfileEntry, ...]) -> Iterator[ReviewedSelection]:
@@ -76,10 +82,15 @@ class ReviewScenario:
         yield ReviewedSelection((), (landed,), (ReviewSkill(first, "isolated"),), "repository")
 
     def prepare(
-        self, repository: str, skills: tuple[ReviewSkill, ...], contribution_root: str | None
+        self,
+        repository: str,
+        skills: tuple[ReviewSkill, ...],
+        contribution_root: str | None,
+        installed_targets: tuple[str, ...],
     ) -> ContributionWorkspace:
         self.calls.append("prepare")
         assert repository == "repository"
+        assert installed_targets == (self.primary.target, self.secondary.target)
         assert contribution_root is None
         assert len(skills) == 1
         assert skills[0].entry.requirement == FIRST

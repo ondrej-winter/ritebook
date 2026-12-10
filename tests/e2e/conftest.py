@@ -10,6 +10,8 @@ from typing import Protocol
 
 import pytest
 
+from tests.git_fixtures import configure_fixture_remotes, fixture_git_output, fixture_remote_url
+
 
 @dataclass(frozen=True)
 class CliResult:
@@ -43,6 +45,10 @@ class GitRepository:
     """Temporary local Git repository used by black-box E2E tests."""
 
     path: Path
+
+    @property
+    def url(self) -> str:
+        return fixture_remote_url(self.path)
 
     def commit_all(self, message: str) -> None:
         """Commit all repository changes with a deterministic commit message."""
@@ -86,6 +92,7 @@ def run_cli(tmp_path: Path) -> CliRunner:
     config_home = tmp_path / "config-home"
     cache_home = tmp_path / "cache-home"
     home.mkdir()
+    configure_fixture_remotes(home, tmp_path)
     ritebook = which("ritebook")
     if ritebook is None:
         message = "installed ritebook executable is required for E2E tests"
@@ -99,6 +106,7 @@ def run_cli(tmp_path: Path) -> CliRunner:
             "GIT_CONFIG_KEY_0": "user.name",
             "GIT_CONFIG_KEY_1": "user.email",
             "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"),
             "GIT_CONFIG_VALUE_0": "Ritebook E2E",
             "GIT_CONFIG_VALUE_1": "ritebook-e2e@example.invalid",
             "HOME": str(home),
@@ -192,19 +200,6 @@ name: {name}
 """
 
 
-def run_git(
-    repository: Path,
-    *arguments: str,
-) -> subprocess.CompletedProcess[str]:
-    """Run a Git command inside a temporary repository."""
-    git = which("git")
-    if git is None:
-        message = "git executable is required for E2E tests"
-        raise RuntimeError(message)
-
-    return subprocess.run(  # noqa: S603 - E2E tests intentionally drive local Git.
-        (git, "-C", str(repository), *arguments),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+def run_git(repository: Path, *arguments: str) -> str:
+    """Return Git's text output for an installed-wheel test fixture."""
+    return fixture_git_output(repository, *arguments).decode()

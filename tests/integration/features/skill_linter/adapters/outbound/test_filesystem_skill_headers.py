@@ -115,6 +115,18 @@ def test_discover_headers_reports_invalid_and_over_deep_paths_deterministically(
     ]
 
 
+def test_discovery_rejects_reserved_collection_before_parsing_header(tmp_path: Path) -> None:
+    write_skill(tmp_path / "con" / "sample" / "SKILL.md", "not valid frontmatter")
+
+    result = FilesystemSkillHeaderDiscovery().discover_headers(str(tmp_path))
+
+    assert result.discovered_skill_count == 1
+    assert result.headers == ()
+    assert [issue.format() for issue in result.issues] == [
+        "con/sample/SKILL.md: Catalog path contains a non-portable segment: 'con/sample'.",
+    ]
+
+
 def test_discover_headers_reports_every_mixed_skill_collection_child(
     tmp_path: Path,
 ) -> None:

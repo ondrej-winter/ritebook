@@ -17,6 +17,10 @@ from ritebook.adapters.outbound.git.tracked_tree import GitTrackedTreeError, exp
 from ritebook.features.skill_contribution.adapters.outbound.review_git_commands import git_output as _git
 from ritebook.features.skill_contribution.adapters.outbound.review_git_commands import run_git as _run_git
 from ritebook.features.skill_contribution.adapters.outbound.review_staging import stage_review_files
+from ritebook.features.skill_contribution.adapters.outbound.review_workspace import (
+    REVIEW_MARKER_NAME,
+    prepare_review_root,
+)
 from ritebook.features.skill_contribution.application.dtos import (
     ContributionSkillReference,
     ContributionWorkspace,
@@ -43,7 +47,6 @@ if TYPE_CHECKING:
 
 _REVIEW_REF = "refs/remotes/origin/ritebook-review-target"
 _INDEX_NAME = "ritebook-index.json"
-_MARKER_NAME = "ritebook-contribution-workspace"
 _SHA256_OBJECT_ID_LENGTH = 64
 
 
@@ -180,6 +183,7 @@ class GitReviewAdapter:
         repository: str,
         skills: tuple[ReviewSkill, ...],
         contribution_root: str | None,
+        installed_targets: tuple[str, ...],
     ) -> ContributionWorkspace:
         """Create a fresh checkout from the locked commit and apply only review edits."""
         entry = skills[0].entry
@@ -193,17 +197,11 @@ class GitReviewAdapter:
                 _REVIEW_REF,
                 failure="locked revision is not an ancestor of the recorded branch; restore history or reinstall",
             )
-            root = _review_root(contribution_root, entry.source)
+            root = prepare_review_root(contribution_root, entry, installed_targets, source)
             checkout = Path(mkdtemp(prefix="review-", dir=root))
             shutil.copytree(source / ".git", checkout / ".git")
-            (checkout / ".git" / _MARKER_NAME).write_text("managed by Ritebook\n", encoding="utf-8")
-            _git(
-                checkout,
-                "checkout",
-                "--detach",
-                entry.source_revision,
-                failure="could not check out the locked revision",
-            )
+            (checkout / ".git" / REVIEW_MARKER_NAME).write_text("managed by Ritebook\n", encoding="utf-8")
+            _checkout_catalog_inputs(checkout, entry.source_revision)
             for skill in skills:
                 _apply_snapshot(checkout, skill)
             tip = _git_text(checkout, "rev-parse", _REVIEW_REF, failure="could not read recorded review target")
@@ -257,16 +255,28 @@ class GitReviewAdapter:
         )
 
 
-def _review_root(provided: str | None, source: str) -> Path:
-    root = Path(provided or "~/.cache/ritebook/contributions").expanduser().absolute()
-    root /= hashlib.sha256(source.encode()).hexdigest()[:16]
-    for candidate in (*reversed(root.parents), root):
-        if candidate.is_symlink() or (candidate.exists() and not candidate.is_dir()):
-            msg = "contribution workspace path contains a symlink or non-directory"
-            raise UnsafeContributionPathError(msg)
-        if not candidate.exists():
-            candidate.mkdir(exist_ok=True)
-    return root
+def _checkout_catalog_inputs(checkout: Path, revision: str) -> None:
+    # For this initial checkout only, keep Git's smudge, encoding, EOL and
+    # ident transformations off the files the publisher reads. Other files use
+    # their ordinary attributes. The review retains its normal configuration.
+    attributes = checkout / ".git" / "info" / "attributes"
+    attributes.parent.mkdir(exist_ok=True)
+    stream = attributes.open("x", encoding="ascii")
+    try:
+        with stream:
+            rules = "-text !eol -ident !filter !working-tree-encoding"
+            stream.write(f"SKILL.md {rules}\n/{_INDEX_NAME} {rules}\n")
+        _git(
+            checkout,
+            "-c",
+            "core.symlinks=true",
+            "checkout",
+            "--detach",
+            revision,
+            failure="could not check out the locked revision",
+        )
+    finally:
+        attributes.unlink()
 
 
 def _apply_snapshot(checkout: Path, skill: ReviewSkill) -> None:

@@ -1,3 +1,6 @@
+import errno
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -165,6 +168,48 @@ def test_sync_writer_error_after_lock_replacement_keeps_whole_new_document(
         )
     assert lock.read_bytes() == b"whole new document"
     assert set(tmp_path.iterdir()) == {lock}
+
+
+def test_sync_writer_reports_visible_lockfile_after_directory_io_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = tmp_path / "ritebook.lock"
+    lock.write_bytes(b"old")
+    real_fsync = os.fsync
+
+    def fail_directory_sync(fd: int) -> None:
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(errno.EIO, "simulated storage error")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail_directory_sync)
+    with pytest.raises(InstallationPersistenceError, match=r"may already be visible.*durability"):
+        FilesystemSyncWriterAdapter().write_lockfile(GeneratedStateFile(str(lock), b"new", private=False))
+    assert lock.read_bytes() == b"new"
+    assert set(tmp_path.iterdir()) == {lock}
+
+
+def test_sync_writer_keeps_previous_tree_when_new_target_durability_is_unconfirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = _tree(tmp_path / "target", "old")
+    staged = _tree(tmp_path / "staged", "new")
+    real_fsync = os.fsync
+
+    def fail_directory_sync_after_placement(fd: int) -> None:
+        if stat.S_ISDIR(os.fstat(fd).st_mode) and not staged.exists():
+            raise OSError(errno.EIO, "simulated storage error")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail_directory_sync_after_placement)
+    with pytest.raises(InstallationPersistenceError, match="durability was not confirmed") as error:
+        FilesystemSyncWriterAdapter().replace_tree(
+            staged_path=str(staged), target_path=str(target), expected_digest=canonical_tree_digest(target)
+        )
+    assert (target / "SKILL.md").read_text() == "new"
+    [backup] = tmp_path.glob("*.previous")
+    assert (backup / "SKILL.md").read_text() == "old"
+    assert str(backup) in str(error.value)
 
 
 def test_sync_writer_cleanup_error_after_lock_replacement_returns_failure(

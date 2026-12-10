@@ -23,6 +23,7 @@ from ritebook.features.skill_contribution.application.ports import (
 )
 from ritebook.features.skill_installation.application.dtos import (
     ReconciliationIssue,
+    require_lock_status,
     require_portable_manifest_reference,
     require_portable_sync_target,
     require_target_nickname,
@@ -39,7 +40,6 @@ if TYPE_CHECKING:
 SCHEMA_VERSION = 3
 DEFAULT_LOCKFILE_PATH = Path("ritebook.lock")
 LOCAL_GIT_REPO_SOURCE_TYPE = "local_git_repo"
-PUBLISHABLE_STATUSES = frozenset({"materialized", "local_changes"})
 DIGEST_PATTERN = re.compile(r"sha256:[0-9a-f]{64}\Z")
 ROOT_FIELDS = frozenset(
     {"schema_version", "requirements_file", "state", "skills", "issues"},
@@ -73,7 +73,6 @@ OPTIONAL_ISSUE_FIELDS = frozenset({"requirement"})
 class _ParsedEntry:
     entry: ContributionLockfileEntry
     desired: bool
-    status: str
 
 
 class JsonContributionLockfileReader(ContributionSelectionPort):
@@ -96,20 +95,20 @@ class JsonContributionLockfileReader(ContributionSelectionPort):
             raise ContributionLockfileReadError(msg)
         target_root = requirements_target_root(manifest)
         selected: list[ContributionLockfileEntry] = []
-        targets: set[str] = set()
+        target_ids: set[str] = set()
+        installed_targets: list[str] = []
         catalog_paths: list[PurePosixPath] = []
         eligible_by_name: dict[str, list[ContributionLockfileEntry]] = {}
         for parsed in entries:
             entry = parsed.entry
-            target = _portable_target(entry)
-            if entry.target_id in targets:
+            target = str(target_root / _portable_target(entry))
+            if entry.target_id in target_ids:
                 msg = "ritebook.lock contains duplicate target identities"
                 raise ContributionLockfileReadError(msg)
-            targets.add(entry.target_id)
-            if parsed.desired and parsed.status in PUBLISHABLE_STATUSES:
-                eligible_by_name.setdefault(entry.requirement, []).append(
-                    replace(entry, target=str(target_root / target))
-                )
+            target_ids.add(entry.target_id)
+            if parsed.desired:
+                installed_targets.append(target)
+                eligible_by_name.setdefault(entry.requirement, []).append(replace(entry, target=target))
         for reference in references:
             eligible = eligible_by_name.get(reference.requirement, [])
             if len(eligible) != 1:
@@ -126,7 +125,7 @@ class JsonContributionLockfileReader(ContributionSelectionPort):
                 raise ContributionLockfileReadError(msg)
             catalog_paths.append(path)
             selected.append(entry)
-        return ContributionSelection(tuple(selected), str(lockfile), str(manifest), digest)
+        return ContributionSelection(tuple(selected), str(lockfile), str(manifest), digest, tuple(installed_targets))
 
 
 def _resolved_lockfile_path(lockfile_path: str | None) -> Path:
@@ -317,10 +316,11 @@ def _entry_from_json(entry: object, *, position: int) -> _ParsedEntry:
             field_name="installed_tree_digest",
         )
         desired = _required_bool(typed_entry, "desired", position=position)
-        status = _required_str(typed_entry, "status", position=position)
-        if status not in {"materialized", "local_changes", "retained"}:
+        try:
+            require_lock_status(_required_str(typed_entry, "status", position=position), desired=desired)
+        except ValueError as err:
             msg = f"invalid lockfile skill entry at position {position}: invalid status"
-            raise ContributionLockfileReadError(msg)
+            raise ContributionLockfileReadError(msg) from err
         return _ParsedEntry(
             entry=ContributionLockfileEntry(
                 requirement=_required_str(
@@ -375,7 +375,6 @@ def _entry_from_json(entry: object, *, position: int) -> _ParsedEntry:
                 target_id=target_id,
             ),
             desired=desired,
-            status=status,
         )
     except ValueError as err:
         msg = f"invalid lockfile skill entry at position {position}: {err}"

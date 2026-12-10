@@ -42,6 +42,7 @@ class ContributionReviewPort(Protocol):
         repository: str,
         skills: tuple[ReviewSkill, ...],
         contribution_root: str | None,
+        installed_targets: tuple[str, ...],
     ) -> ContributionWorkspace:
         """Create a fresh checkout and apply only the requested edits."""
 

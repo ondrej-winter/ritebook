@@ -484,7 +484,9 @@ def _check_finished_rollback(mutations: list[dict[str, object]]) -> None:
 
 def _candidate_state_is_committed(state_files: list[dict[str, object]]) -> bool:
     for state_file in state_files:
-        content = read_regular_file(Path(cast("str", state_file["path"])))
+        # A previous invocation may have renamed the candidate and then failed
+        # to sync its directory. Confirm persistence before releasing backups.
+        content = read_regular_file(Path(cast("str", state_file["path"])), sync_parent=True)
         if content is None or _bytes_digest(content) != state_file["candidate_digest"]:
             return False
     return True

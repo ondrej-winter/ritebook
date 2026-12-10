@@ -33,7 +33,7 @@ def test_checkout_driven_sync_installs_and_reuses_project_binding_without_regist
     manifest.write_text(
         f"""
 [indexes.local]
-source = "{source.path.as_uri()}"
+source = "{source.url}"
 [[skills]]
 name = "local/example"
 target_path = "installed"
@@ -88,7 +88,7 @@ def test_personal_sync_uses_its_manifest_and_lockfile_from_another_directory(
     manifest = home / ".config/ritebook.toml"
     manifest.write_text(
         f'skills = [{{ name = "local/example", target = "codex" }}]\n'
-        f'[targets]\ncodex = ".agents/skills"\n[indexes.local]\nsource = "{source.path.as_uri()}"\n',
+        f'[targets]\ncodex = ".agents/skills"\n[indexes.local]\nsource = "{source.url}"\n',
         encoding="utf-8",
     )
     first = run_cli(["skills", "sync", "--user"], cwd=tmp_path)

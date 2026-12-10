@@ -62,13 +62,15 @@ def test_sync_declared_catalog_installs_and_reuses_binding_without_global_regist
 ) -> None:
     project = create_sync_project(tmp_path, git_repository, register=False)
     with project.requirements.open("a") as manifest:
-        manifest.write(f'\n[indexes.company-skills]\nsource = "{project.upstream.path.as_uri()}"\n')
+        manifest.write(f'\n[indexes.company-skills]\nsource = "{project.upstream.url}"\n')
 
     result = project.sync()
     assert result.returncode == 0, result.stderr
     assert not project.registry.exists()
     assert not (project.consumer / ".ritebook").exists()
     before = project.lockfile.read_bytes()
+    assert json.loads(before)["skills"][0]["source"] == project.upstream.url
+    assert str(tmp_path).encode() not in before
 
     project.advance_source("New source content\n")
     result = project.cli(*project.sync_arguments(), "--skip-index-refresh")
@@ -140,7 +142,7 @@ def test_sync_conflict_after_collection_expansion_activates_neither_project_nor_
     revision = project.upstream.commit_all("Publish a new collection child")
     conflict = f"""
 [indexes.declared]
-source = "{project.upstream.path.as_uri()}"
+source = "{project.upstream.url}"
 [targets]
 shared = "installed"
 [[skills]]
@@ -182,7 +184,7 @@ def test_project_catalog_follows_current_default_and_keeps_explicit_branch_selec
     global_registry = project.registry.read_bytes()
     [global_binding] = json.loads(global_registry)["indexes"]
     original_branch = global_binding["source_branch"]
-    declarations = f'\n[indexes.company-skills]\nsource = "{project.upstream.path.as_uri()}"\n'
+    declarations = f'\n[indexes.company-skills]\nsource = "{project.upstream.url}"\n'
     manifest = project.requirements.read_text()
     project.requirements.write_text(manifest + declarations)
     first = project.sync()
@@ -224,8 +226,8 @@ def test_project_bindings_do_not_follow_manifest_relocation_or_removal(
     manifest = project.requirements.read_text()
     project.requirements.write_text(
         manifest
-        + f'\n[indexes.company-skills]\nsource = "{project.upstream.path.as_uri()}"\n'
-        + '\n[indexes.unused]\nsource = "file:///nonexistent/unused-catalog"\n',
+        + f'\n[indexes.company-skills]\nsource = "{project.upstream.url}"\n'
+        + '\n[indexes.unused]\nsource = "https://fixtures.invalid/unused-catalog"\n',
     )
     populated = project.sync()
     assert populated.returncode == 0, populated.stderr
@@ -262,7 +264,7 @@ def test_declared_catalog_refuses_conflicting_global_locator_before_fetch(
     project = create_sync_project(tmp_path, git_repository)
     original = project.registry.read_bytes()
     with project.requirements.open("a") as manifest:
-        manifest.write('\n[indexes.company-skills]\nsource = "file:///nonexistent/other-catalog"\n')
+        manifest.write('\n[indexes.company-skills]\nsource = "https://fixtures.invalid/other-catalog"\n')
     arguments = project.sync_arguments(force=True)
     if skip_refresh:
         arguments.append("--skip-index-refresh")
@@ -304,7 +306,7 @@ def test_normal_sync_repairs_only_after_skip_refuses_a_damaged_project_generatio
 ) -> None:
     project = create_sync_project(tmp_path, git_repository, register=False)
     with project.requirements.open("a") as manifest:
-        manifest.write(f'\n[indexes.company-skills]\nsource = "{project.upstream.path.as_uri()}"\n')
+        manifest.write(f'\n[indexes.company-skills]\nsource = "{project.upstream.url}"\n')
     first = project.sync()
     assert first.returncode == 0, first.stderr
     before = project.lockfile.read_bytes()
@@ -326,14 +328,16 @@ def test_normal_sync_repairs_only_after_skip_refuses_a_damaged_project_generatio
     assert project.lockfile.read_bytes() == before
 
 
+@pytest.mark.parametrize("file_url", [False, True])
 def test_sync_refuses_machine_local_global_source_without_target_effects(
     tmp_path: Path,
     git_repository: GitRepositoryFactory,
+    *,
+    file_url: bool,
 ) -> None:
     project = create_sync_project(tmp_path, git_repository, register=False)
-    registered = project.cli(
-        "indexes", "add", "--source", str(project.upstream.path), "--registry-path", str(project.registry)
-    )
+    source = project.upstream.path.as_uri() if file_url else str(project.upstream.path)
+    registered = project.cli("indexes", "add", "--source", source, "--registry-path", str(project.registry))
     assert registered.returncode == 0, registered.stderr
     registered_bytes = project.registry.read_bytes()
 
@@ -346,6 +350,62 @@ def test_sync_refuses_machine_local_global_source_without_target_effects(
     assert not project.lockfile.exists()
 
 
+@pytest.mark.parametrize("authority", ["", "localhost"])
+def test_project_sync_rejects_file_url_declarations_before_git(
+    tmp_path: Path, git_repository: GitRepositoryFactory, authority: str
+) -> None:
+    project = create_sync_project(tmp_path, git_repository, register=False)
+    with project.requirements.open("a") as manifest:
+        manifest.write(f'\n[indexes.company-skills]\nsource = "file://{authority}{project.upstream.path}"\n')
+    trace = tmp_path / "git-trace"
+    project.environment["GIT_TRACE"] = str(trace)
+
+    result = project.sync(force=True)
+
+    assert result.returncode == 1
+    assert "Git URL" in result.stderr
+    assert not trace.exists()
+    assert not project.target.exists()
+    assert not project.lockfile.exists()
+
+
+def test_existing_file_url_lock_requires_repair_before_sync_or_contribution(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    project = create_sync_project(tmp_path, git_repository)
+    initial = project.sync()
+    assert initial.returncode == 0, initial.stderr
+    lock = json.loads(project.lockfile.read_bytes())
+    lock["skills"][0]["source"] = project.upstream.path.as_uri()
+    old_lock = json.dumps(lock).encode()
+    project.lockfile.write_bytes(old_lock)
+    guide = project.target / "guide.md"
+    guide.write_text("Preserve my edit.")
+    review_root = tmp_path / "reviews"
+    registry = project.registry.read_bytes()
+
+    sync = project.sync(force=True)
+    contribute = project.cli(
+        "skills",
+        "contribute",
+        REFERENCE,
+        "--lockfile",
+        str(project.lockfile),
+        "--file",
+        str(project.requirements),
+        "--contribution-root",
+        str(review_root),
+    )
+
+    assert sync.returncode == contribute.returncode == 1
+    assert "Git URL" in sync.stderr
+    assert "Git URL" in contribute.stderr
+    assert project.lockfile.read_bytes() == old_lock
+    assert project.registry.read_bytes() == registry
+    assert guide.read_text() == "Preserve my edit."
+    assert not review_root.exists()
+
+
 @pytest.mark.parametrize("redirect", ["source_cache_path", "cached_index_path"])
 def test_project_sync_does_not_follow_a_binding_outside_managed_scope(
     tmp_path: Path,
@@ -354,7 +414,7 @@ def test_project_sync_does_not_follow_a_binding_outside_managed_scope(
 ) -> None:
     project = create_sync_project(tmp_path, git_repository, register=False)
     with project.requirements.open("a") as manifest:
-        manifest.write(f'\n[indexes.company-skills]\nsource = "{project.upstream.path.as_uri()}"\n')
+        manifest.write(f'\n[indexes.company-skills]\nsource = "{project.upstream.url}"\n')
     first = project.sync()
     assert first.returncode == 0, first.stderr
     lock_before = project.lockfile.read_bytes()
@@ -398,7 +458,7 @@ def test_project_sync_initial_clone_uses_remote_sha256_object_format(tmp_path: P
 
     project = create_sync_project(tmp_path, sha256_repository, register=False)
     with project.requirements.open("a") as manifest:
-        manifest.write(f'\n[indexes.company-skills]\nsource = "{project.upstream.path.as_uri()}"\n')
+        manifest.write(f'\n[indexes.company-skills]\nsource = "{project.upstream.url}"\n')
 
     normal = project.sync()
     assert normal.returncode == 0, normal.stderr
@@ -415,7 +475,7 @@ def test_project_sync_does_not_follow_symlink_at_managed_clone_path(
 ) -> None:
     project = create_sync_project(tmp_path, git_repository, register=False)
     with project.requirements.open("a") as manifest:
-        manifest.write(f'\n[indexes.company-skills]\nsource = "{project.upstream.path.as_uri()}"\n')
+        manifest.write(f'\n[indexes.company-skills]\nsource = "{project.upstream.url}"\n')
     first = project.sync()
     assert first.returncode == 0, first.stderr
     lock_before = project.lockfile.read_bytes()

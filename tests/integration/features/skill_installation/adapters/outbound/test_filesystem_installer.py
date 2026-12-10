@@ -77,7 +77,7 @@ def test_filesystem_installer_rejects_symlinked_target_ancestor_during_planning(
     assert list(outside.iterdir()) == []
 
 
-def test_filesystem_installer_inspects_missing_directory_and_file_targets(
+def test_filesystem_installer_inspects_missing_and_directory_targets(
     tmp_path: Path,
 ) -> None:
     adapter = FilesystemSkillInstallerAdapter()
@@ -85,14 +85,11 @@ def test_filesystem_installer_inspects_missing_directory_and_file_targets(
     existing_directory = tmp_path / "directory"
     existing_directory.mkdir()
     (existing_directory / "SKILL.md").write_text("skill\n", encoding="utf-8")
-    existing_file = tmp_path / "file"
-    existing_file.write_text("not a tree\n", encoding="utf-8")
 
     missing_result = adapter.inspect_target(missing)
     directory_result = adapter.inspect_target(
         adapter.plan_target(str(existing_directory)),
     )
-    file_result = adapter.inspect_target(adapter.plan_target(str(existing_file)))
 
     assert missing_result.exists is False
     assert missing_result.installed_tree_digest is None
@@ -100,8 +97,19 @@ def test_filesystem_installer_inspects_missing_directory_and_file_targets(
     assert directory_result.installed_tree_digest == adapter.tree_digest(
         str(existing_directory),
     )
-    assert file_result.exists is True
-    assert file_result.installed_tree_digest is None
+
+
+@pytest.mark.parametrize("kind", ["file", "fifo"])
+def test_filesystem_installer_rejects_non_directory_targets_with_repair_guidance(tmp_path: Path, kind: str) -> None:
+    target = tmp_path / "skill"
+    if kind == "file":
+        target.write_text("keep")
+    else:
+        os.mkfifo(target)
+    adapter = FilesystemSkillInstallerAdapter()
+    with pytest.raises(UnsafeInstallPathError, match=r"not a directory.*choose a different target"):
+        adapter.inspect_target(adapter.plan_target(str(target)))
+    assert target.exists()
 
 
 def test_filesystem_installer_rejects_symlink_target_during_inspection(

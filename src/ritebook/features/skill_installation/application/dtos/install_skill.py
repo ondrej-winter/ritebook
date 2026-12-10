@@ -485,6 +485,15 @@ def require_target_nickname(value: str) -> None:
         raise ValueError(msg)
 
 
+def require_lock_status(value: str, *, desired: bool) -> InstallationStatus:
+    """Allow retained state only on historical entries that establish no ownership."""
+    status = InstallationStatus(value)
+    if desired and status is InstallationStatus.RETAINED:
+        msg = "desired lockfile entries must have materialized or local_changes status"
+        raise ValueError(msg)
+    return status
+
+
 def require_lock_skill_identity(
     requirement: str, index_name: str, skill_name: str, skill_path: str, skill_file: str
 ) -> None:

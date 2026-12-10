@@ -118,6 +118,7 @@ def _place_tree(staged: Path, staged_fd: int, target: Path, target_fd: int, *, h
     backup = target.with_name(f".{target.name}.ritebook-{secrets.token_hex(16)}.previous")
     moved_prior = False
     placed = False
+    placement_synced = False
     try:
         if had_prior:
             rename_entry(target_fd, target.name, target_fd, backup.name)
@@ -127,22 +128,22 @@ def _place_tree(staged: Path, staged_fd: int, target: Path, target_fd: int, *, h
         placed = True
         sync_directory_descriptor(target_fd)
         sync_directory_descriptor(staged_fd)
+        placement_synced = True
         require_directory_identity(target.parent, target_fd)
         require_directory_identity(staged.parent, staged_fd)
     except (OSError, UnsafeInstallPathError) as err:
         if moved_prior and not placed:
-            try:
-                require_directory_identity(target.parent, target_fd)
-                rename_entry(target_fd, backup.name, target_fd, target.name)
-                sync_directory_descriptor(target_fd)
-            except (OSError, UnsafeInstallPathError) as restore_error:
-                msg = f"unable to place target {target}; restoration failed; prior tree retained at {backup}"
-                raise InstallationPersistenceError(msg) from restore_error
+            _restore_backup(target, backup, target_fd)
+        if placed and not placement_synced:
+            msg = f"target {target} was placed but its durability was not confirmed"
+            if moved_prior:
+                msg += f". Inspect the prior tree retained at {backup}"
+            raise InstallationPersistenceError(msg) from err
         if placed and moved_prior:
             try:
                 _remove_backup(backup, target_fd)
             except (OSError, UnsafeInstallPathError) as cleanup_error:
-                msg = f"target {target} was placed but finalization failed; prior tree retained at {backup}"
+                msg = f"target {target} was placed but finalization failed. Inspect the prior-tree location {backup}"
                 raise InstallationPersistenceError(msg) from cleanup_error
         msg = f"unable to replace installation target: {target}"
         raise InstallationPersistenceError(msg) from err
@@ -151,7 +152,7 @@ def _place_tree(staged: Path, staged_fd: int, target: Path, target_fd: int, *, h
         try:
             _remove_backup(backup, target_fd)
         except (OSError, UnsafeInstallPathError) as err:
-            msg = f"target {target} was placed; unable to clean up prior tree retained at {backup}"
+            msg = f"unable to clean up prior tree after placing {target}. Inspect {backup}"
             raise InstallationPersistenceError(msg) from err
 
 
@@ -161,6 +162,20 @@ def _remove_backup(backup: Path, parent_fd: int) -> None:
     if metadata is not None:
         remove_entry(parent_fd, backup.name, metadata)
         sync_directory_descriptor(parent_fd)
+
+
+def _restore_backup(target: Path, backup: Path, parent_fd: int) -> None:
+    try:
+        require_directory_identity(target.parent, parent_fd)
+        rename_entry(parent_fd, backup.name, parent_fd, target.name)
+    except (OSError, UnsafeInstallPathError) as err:
+        msg = f"restoration failed for target {target}. Inspect the prior tree retained at {backup}"
+        raise InstallationPersistenceError(msg) from err
+    try:
+        sync_directory_descriptor(parent_fd)
+    except OSError as err:
+        msg = f"prior tree restored at {target} but its durability was not confirmed"
+        raise InstallationPersistenceError(msg) from err
 
 
 def _write_lockfile(
@@ -206,6 +221,9 @@ def _write_lockfile(
                 else "could not complete the lockfile write safely; inspect the lockfile before retrying"
             )
             raise LockfileReconciliationError(detail, replacement_visible=replaced) from err
+        if replaced and is_write_failure:
+            msg = f"the new lockfile may already be visible but its durability was not confirmed: {path}"
+            raise InstallationPersistenceError(msg) from err
         raise
     finally:
         try:

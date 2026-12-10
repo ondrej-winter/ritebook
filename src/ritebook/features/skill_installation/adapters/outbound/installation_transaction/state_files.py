@@ -15,8 +15,8 @@ from ritebook.features.skill_installation.adapters.outbound.safe_filesystem impo
 from ritebook.features.skill_installation.application.errors import UnsafeInstallPathError
 
 
-def read_regular_file(path: Path, *, private_journal: bool = False) -> bytes | None:
-    """Read complete bytes from a regular file, returning None only for absence."""
+def read_regular_file(path: Path, *, private_journal: bool = False, sync_parent: bool = False) -> bytes | None:
+    """Read a regular file, optionally confirming its directory entry before recovery finalizes."""
     with ExitStack() as stack:
         parent_fd = _existing_parent(path, stack)
         if parent_fd is None:
@@ -37,6 +37,8 @@ def read_regular_file(path: Path, *, private_journal: bool = False) -> bytes | N
                 raise UnsafeInstallPathError(msg)
             content = file.read()
         require_directory_identity(path.parent, parent_fd)
+        if sync_parent:
+            sync_directory_descriptor(parent_fd)
         return content
 
 

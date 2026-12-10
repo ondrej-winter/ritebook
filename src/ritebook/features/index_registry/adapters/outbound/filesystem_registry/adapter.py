@@ -8,8 +8,12 @@ import tempfile
 import time
 from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, cast
+from typing import IO, TYPE_CHECKING, Any
 
+from ritebook.features.index_registry.adapters.outbound.durable_directories import (
+    ensure_durable_directory,
+    sync_directory,
+)
 from ritebook.features.index_registry.application.dtos import (
     AliasOrigin,
     IndexSourceType,
@@ -19,8 +23,10 @@ from ritebook.features.index_registry.application.dtos import (
 from ritebook.features.index_registry.application.errors import (
     IndexRegistryBusyError,
     IndexRegistryPersistenceError,
+    RegistryDurabilityError,
 )
 from ritebook.shared_kernel import require_safe_persisted_source
+from ritebook.shared_kernel.strict_json import StrictJsonError, decode_strict_json
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -99,6 +105,7 @@ class FilesystemIndexRegistry:
             timeout_seconds=self._lock_timeout_seconds,
         )
         try:
+            _confirm_registry_directory(path)
             payload = _load_payload(path, allow_legacy=True)
             if payload["schema_version"] == 1:
                 transaction = _LegacyRegistryTransaction(path=path, payload=payload)
@@ -131,6 +138,8 @@ class FilesystemIndexRegistry:
             timeout_seconds=self._lock_timeout_seconds,
         )
         try:
+            if exclusive:
+                _confirm_registry_directory(path)
             yield _FilesystemIndexRegistryTransaction(
                 path=path,
                 entries=_load_entries(path),
@@ -160,6 +169,9 @@ class _FilesystemIndexRegistryTransaction:
         self._entries[entry.name] = entry
         try:
             _write_entries(self._path, self._entries)
+        except RegistryDurabilityError:
+            # The replacement is visible to this transaction and all new readers.
+            raise
         except BaseException:
             if previous is None:
                 del self._entries[entry.name]
@@ -211,13 +223,16 @@ class _LegacyRegistryTransaction:
         entries = {**self._entries, entry.name: entry}
         raw_entries = {**self._raw_entries, entry.name: _entry_to_json(entry)}
         version = 1 if any(isinstance(item, RecoverableIndex) for item in entries.values()) else SCHEMA_VERSION
-        _write_payload(
-            self._path,
-            {
-                "schema_version": version,
-                "indexes": [raw_entries[name] for name in sorted(raw_entries)],
-            },
-        )
+        payload: dict[str, object] = {
+            "schema_version": version,
+            "indexes": [raw_entries[name] for name in sorted(raw_entries)],
+        }
+        try:
+            _write_payload(self._path, payload)
+        except RegistryDurabilityError:
+            self._entries = entries
+            self._raw_entries = raw_entries
+            raise
         self._entries = entries
         self._raw_entries = raw_entries
 
@@ -230,6 +245,16 @@ def _lock_path(registry_path: Path) -> Path:
     return registry_path.with_name(f"{registry_path.name}.lock")
 
 
+def _confirm_registry_directory(path: Path) -> None:
+    # A previous invocation may have replaced the registry but failed its directory sync.
+    # Establish which binding is durable before cleaning unreferenced generations.
+    try:
+        sync_directory(path.parent)
+    except OSError as err:
+        msg = f"unable to synchronize the registry directory before writing: {path}"
+        raise IndexRegistryPersistenceError(msg) from err
+
+
 def _acquire_lock(
     path: Path,
     *,
@@ -240,7 +265,8 @@ def _acquire_lock(
         msg = "index registry locking is unavailable on this platform"
         raise IndexRegistryPersistenceError(msg)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        if exclusive or not path.parent.is_dir():
+            ensure_durable_directory(path.parent)
         lock = path.open("a+", encoding="utf-8")
     except OSError as err:
         msg = f"index registry lock cannot be opened: {path}"
@@ -281,8 +307,8 @@ def _load_payload(path: Path, *, allow_legacy: bool = False) -> dict[str, Any]:
     if not path.exists():
         return {"schema_version": SCHEMA_VERSION, "indexes": []}
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+        payload = decode_strict_json(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, StrictJsonError) as err:
         msg = f"unable to read index registry: {path}"
         raise IndexRegistryPersistenceError(msg) from err
     versions = {1, SCHEMA_VERSION} if allow_legacy else {SCHEMA_VERSION}
@@ -310,7 +336,7 @@ def _parse_entries(payload: dict[str, Any], path: Path) -> dict[str, RegisteredI
     entries: dict[str, RegisteredIndex] = {}
     try:
         for raw_entry in payload["indexes"]:
-            entry = _entry_from_json(cast("dict[str, Any]", raw_entry))
+            entry = _entry_from_json(raw_entry)
             if entry.name in entries:
                 msg = "index registry contains duplicate aliases; remove the ambiguous registration before retrying"
                 raise IndexRegistryPersistenceError(msg)
@@ -333,7 +359,6 @@ def _write_payload(path: Path, payload: dict[str, object]) -> None:
     content = json.dumps(payload, indent=2) + "\n"
     temp_path: Path | None = None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
         _remove_abandoned_temporary_files(path)
         descriptor, temp_name = tempfile.mkstemp(
             dir=path.parent,
@@ -344,9 +369,14 @@ def _write_payload(path: Path, payload: dict[str, object]) -> None:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             stream.write(content)
             stream.flush()
+            os.fchmod(stream.fileno(), 0o600)
             os.fsync(stream.fileno())
-        temp_path.chmod(0o600)
         temp_path.replace(path)
+        try:
+            sync_directory(path.parent)
+        except OSError as err:
+            msg = f"index registry was replaced, but directory synchronization failed: {path}; retry the operation"
+            raise RegistryDurabilityError(msg) from err
     except OSError as err:
         msg = f"unable to write index registry: {path}"
         raise IndexRegistryPersistenceError(msg) from err
@@ -362,46 +392,51 @@ def _remove_abandoned_temporary_files(path: Path) -> None:
         temporary_path.unlink(missing_ok=True)
 
 
-def _entry_from_json(payload: dict[str, Any]) -> RegisteredIndex:
-    if set(payload) != ENTRY_FIELDS:
+def _entry_from_json(payload: object) -> RegisteredIndex:
+    if not isinstance(payload, dict):
         msg = "index registry entry is malformed"
         raise IndexRegistryPersistenceError(msg)
-    try:
-        source_revision = str(payload["source_revision"])
-        index_digest = str(payload["index_digest"])
-    except KeyError as err:
-        msg = "index registry entry lacks required source provenance; remove and regenerate it with add-index"
-        raise IndexRegistryPersistenceError(msg) from err
-    source = str(payload["source"])
-    source_type = IndexSourceType(str(payload["source_type"]))
+    if not {"source", "source_type", "source_revision", "source_branch", "index_digest"} <= payload.keys():
+        msg = "index registry entry lacks source provenance; set aside the affected entry and run ritebook indexes add"
+        raise IndexRegistryPersistenceError(msg)
+    if (
+        set(payload) != ENTRY_FIELDS
+        or type(payload["source_schema_version"]) is not int
+        or type(payload["skill_count"]) is not int
+        or any(
+            not isinstance(payload[key], str)
+            for key in ENTRY_FIELDS - {"skill_count", "source_schema_version", "source_cache_path"}
+        )
+    ):
+        msg = "index registry entry is malformed"
+        raise IndexRegistryPersistenceError(msg)
+    source = payload["source"]
+    source_type = IndexSourceType(payload["source_type"])
     if source_type is IndexSourceType.LOCAL_GIT_REPO:
         _require_absolute_binding_path(source)
     _require_absolute_binding_path(payload["cached_index_path"])
     if payload["source_cache_path"] is not None:
         _require_absolute_binding_path(payload["source_cache_path"])
-    name = str(payload["name"])
-    published_name = str(payload["published_name"])
-    alias_origin = AliasOrigin(str(payload["alias_origin"]))
     try:
         require_safe_persisted_source(source, source_type.value)
     except ValueError as err:
         msg = "index registry contains an unsafe Git source; remove and regenerate it"
         raise IndexRegistryPersistenceError(msg) from err
     return RegisteredIndex(
-        name=name,
-        published_name=published_name,
-        alias_origin=alias_origin,
+        name=payload["name"],
+        published_name=payload["published_name"],
+        alias_origin=AliasOrigin(payload["alias_origin"]),
         source=source,
         source_type=source_type,
-        source_revision=source_revision,
-        source_branch=str(payload["source_branch"]),
-        index_digest=index_digest,
-        source_cache_path=cast("str | None", payload.get("source_cache_path")),
-        cached_index_path=str(payload["cached_index_path"]),
-        source_schema_version=int(payload["source_schema_version"]),
-        skill_count=int(payload["skill_count"]),
-        added_at=str(payload["added_at"]),
-        updated_at=str(payload["updated_at"]),
+        source_revision=payload["source_revision"],
+        source_branch=payload["source_branch"],
+        index_digest=payload["index_digest"],
+        source_cache_path=payload["source_cache_path"],
+        cached_index_path=payload["cached_index_path"],
+        source_schema_version=payload["source_schema_version"],
+        skill_count=payload["skill_count"],
+        added_at=payload["added_at"],
+        updated_at=payload["updated_at"],
     )
 
 

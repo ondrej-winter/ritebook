@@ -46,7 +46,7 @@ def run_install_skill(
             installation_registry_path=args.installation_registry_path,
         )
         result = install_skill.execute(command)
-    except (SkillInstallationError, ValueError) as err:
+    except (SkillInstallationError, ValueError, RuntimeError) as err:
         print(_error_message(err), file=stderr)
         return 1
     target = escape_terminal_control_characters(result.target)
@@ -74,11 +74,9 @@ def run_install(
     except (SkillInstallationError, ValueError, RuntimeError) as err:
         message = _error_message(err)
         if isinstance(err, (InstallationPersistenceError, UnsafeInstallPathError)):
-            message += (
-                "; sync may have partially completed. Inspect targets and the lockfile; "
-                "rerun normally to identify preserved mismatches, then review every current "
-                "declaration before a destructive --force repair."
-            )
+            message += "; sync may have partially completed. Inspect targets and the lockfile before rerunning."
+            if isinstance(err, InstallationPersistenceError):
+                message += " Review every current declaration before a destructive --force repair."
         print(message, file=stderr)
         return 1
     requirements_file = escape_terminal_control_characters(result.requirements_file)

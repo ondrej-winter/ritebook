@@ -31,6 +31,10 @@ class IndexRegistryPersistenceError(IndexRegistryError):
     """Raised when registry metadata cannot be loaded or saved."""
 
 
+class RegistryDurabilityError(IndexRegistryPersistenceError):
+    """The new registry is visible, but either binding could survive a system crash."""
+
+
 class IndexRegistryBusyError(IndexRegistryPersistenceError):
     """Raised when another process owns the requested registry lock."""
 

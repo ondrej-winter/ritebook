@@ -3,7 +3,7 @@
 ## Status
 
 - State: Active
-- Revision: 2.11
+- Revision: 2.12
 - Acceptance basis: Existing local Git contribution contract and the confirmed
   contribution audit decisions on selection, branch targeting, review conflicts,
   and closing already-landed edits; installation audit decisions on manifest
@@ -128,6 +128,10 @@ uv run ritebook skills contribute platform-skills/code-review \
   symlink components before using the contribution checkout path. Reject a
   symlinked root `ritebook-index.json` before reading it or invoking the
   publisher. Do not write through links or replace unowned paths.
+- Check the proposed review directory before creating it. Keep the review
+  namespace disjoint from current desired installed targets and outside source
+  repositories, managed clones, and existing reviews. A separate directory in
+  an unrelated consumer checkout remains a valid `--contribution-root`.
 
 ### R4 — Upstream comparison behavior
 
@@ -161,6 +165,9 @@ including entry types, paths, executable bits, and exact file bytes.
   Do not rediscover or reparse skill files after validation.
 - Validate the proposed catalog once, after all reviewable edits have been
   applied. Do not run a separate discovery or lint pass before the publisher.
+- Publication reads unchanged headers and the existing index as committed Git
+  bytes, including when checkout attributes would expand or re-encode them.
+  Every regenerated entry must describe the skill in the resulting commit.
 - Create one normal Git commit containing only the selected skill directories
   still needing review and the regenerated `ritebook-index.json`. Stage the
   exact selected file bytes and executable modes, including new files and
@@ -287,9 +294,11 @@ None.
 
 ## Revision and Handoff Notes
 
-Revision `2.11` specifies exact Git staging and handles installation baselines
-written with the earlier schema-v3 traversal order under [Installation R4](skill-installation-spec.md#r4--canonical-installed-tree-digest). The operating guide
-is in the [README](../../README.md#contributing-installed-skill-changes-upstream).
+Revision `2.12` specifies which directories may hold review workspaces and
+requires regenerated catalog entries to describe the committed bytes of
+unchanged skills. [Installation R4](skill-installation-spec.md#r4--canonical-installed-tree-digest)
+owns digest compatibility for historical baselines. The operating guide is in
+the [README](../../README.md#contributing-installed-skill-changes-upstream).
 
 Verify review diffs, isolated workspaces, and lockfile failure recovery with
 temporary Git sources, without external pushes or PR creation.
@@ -310,6 +319,7 @@ selection, Git review preparation, and the publisher and installation bridges.
 | AC6 | [Schema-v3 selection tests](../../tests/integration/features/skill_contribution/adapters/outbound/test_json_lockfile_reader.py) cover exact references, manifest resolution, and portable target identity. |
 | AC8 | [Installed-wheel workflows](../../tests/e2e/test_skill_contribution_workflow.py) exercise mixed review and landed results; [contribution orchestration tests](../../tests/unit/features/skill_contribution/) and [lockfile write tests](../../tests/integration/features/skill_installation/test_landed_reconciliation.py) cover persistence failure and retained review results. |
 | AC9 | [Personal sync integration tests](../../tests/integration/test_user_skill_sync.py) exercise home-relative contribution selection. |
+| AC3, AC5 | [Review workspace and catalog tests](../../tests/integration/features/skill_contribution/test_review_inputs_and_paths.py) exercise protected destinations and a separate consumer-repository override. Both these tests and the [installed-wheel grouped review](../../tests/e2e/test_skill_contribution_workflow.py) install an untouched skill with checkout attributes from the completed proposal. |
 
 #### Commands and validation
 

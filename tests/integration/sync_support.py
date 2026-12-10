@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from tests.git_fixtures import configure_fixture_remotes
 from tests.integration.conftest import valid_skill_content
 
 if TYPE_CHECKING:
@@ -77,6 +78,7 @@ def create_sync_project(
 ) -> SyncProject:
     home = tmp_path / "home"
     home.mkdir()
+    configure_fixture_remotes(home, tmp_path)
     environment = os.environ.copy()
     environment.update(
         {
@@ -85,6 +87,7 @@ def create_sync_project(
             "XDG_CACHE_HOME": str(home / "cache"),
             "PYTHONPATH": str(Path(__file__).parents[2] / "src"),
             "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"),
             "GIT_CONFIG_COUNT": "2",
             "GIT_CONFIG_KEY_0": "user.name",
             "GIT_CONFIG_VALUE_0": "Ritebook Integration",
@@ -109,8 +112,6 @@ def create_sync_project(
     assert published.returncode == 0, published.stderr
     upstream.commit_all("Publish verified skill index")
     if register:
-        registered = project.cli(
-            "indexes", "add", "--source", upstream.path.as_uri(), "--registry-path", str(project.registry)
-        )
+        registered = project.cli("indexes", "add", "--source", upstream.url, "--registry-path", str(project.registry))
         assert registered.returncode == 0, registered.stderr
     return project

@@ -1,12 +1,16 @@
 import subprocess
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 
 import pytest
 
+from ritebook.features.index_registry.adapters.outbound import durable_directories
 from ritebook.features.index_registry.adapters.outbound.git import GitSourceAdapter
-from ritebook.features.index_registry.application.dtos import IndexSourceType
+from ritebook.features.index_registry.application.dtos import DeclaredIndex, IndexSourceType
 from ritebook.features.index_registry.application.errors import IndexSourceError
+from tests.git_fixtures import configure_fixture_remotes
+from tests.integration.conftest import GitRepositoryFactory
 
 
 class RecordingRunner:
@@ -93,6 +97,24 @@ def test_git_source_adapter_accepts_local_git_repo(tmp_path: Path) -> None:
     ]
 
 
+def test_local_source_reads_its_own_index_without_refreshing_it(
+    tmp_path: Path, git_repository: GitRepositoryFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = git_repository(tmp_path / "source")
+    index = source.path / "ritebook-index.json"
+    index.write_bytes(b"committed index")
+    revision = source.commit_all("Add catalog")
+    git_index = source.path / ".git" / "index"
+    previous_index = git_index.read_bytes()
+    index.touch()
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "caller-index"))
+    result = GitSourceAdapter().prepare_source(str(source.path), None)
+    assert result.source_revision == revision
+    assert result.index_content == b"committed index"
+    assert git_index.read_bytes() == previous_index
+    assert not (tmp_path / "caller-index").exists()
+
+
 def test_git_source_adapter_rejects_dirty_local_git_repo(tmp_path: Path) -> None:
     (tmp_path / ".git").mkdir()
 
@@ -154,6 +176,46 @@ def test_git_source_adapter_clones_git_url_to_hashed_cache(tmp_path: Path) -> No
     ]
 
 
+@pytest.mark.parametrize("kind", ["registered", "declared"])
+def test_managed_clone_requires_durable_ancestors_and_retries_a_directory_sync_failure(
+    tmp_path: Path, git_repository: GitRepositoryFactory, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    root = tmp_path.resolve()
+    home = root / "home"
+    home.mkdir()
+    configure_fixture_remotes(home, root)
+    monkeypatch.setenv("HOME", str(home))
+    repository = git_repository(root / "source")
+    (repository.path / "ritebook-index.json").write_bytes(b"test index")
+    repository.commit_all("Add catalog")
+    synchronized: dict[Path, set[str]] = {}
+    real_sync = durable_directories.sync_directory
+    fail_clone_sync = True
+
+    def observe_sync(path: Path) -> None:
+        if fail_clone_sync and path.name == "git":
+            msg = "injected clone directory synchronization failure"
+            raise OSError(msg)
+        real_sync(path)
+        synchronized[path] = {child.name for child in path.iterdir()}
+
+    monkeypatch.setattr(durable_directories, "sync_directory", observe_sync)
+    adapter = GitSourceAdapter()
+    registry = str(home / "indexes.json")
+    if kind == "declared":
+        prepare = partial(adapter.prepare_declared, DeclaredIndex("sample", repository.url), registry)
+    else:
+        prepare = partial(adapter.prepare_source, repository.url, None, registry)
+
+    with pytest.raises(IndexSourceError):
+        prepare()
+    fail_clone_sync = False
+    binding = prepare()
+    clone = Path(binding.repository_path)
+    for location in (clone, clone.parent, clone.parents[1], clone.parents[2], clone.parents[3]):
+        assert location.name in synchronized[location.parent]
+
+
 @pytest.mark.parametrize(
     "source",
     [
@@ -210,7 +272,8 @@ def test_git_source_adapter_refreshes_existing_clone(tmp_path: Path) -> None:
             "fetch",
             "--prune",
             "--tags",
-            "origin",
+            "--",
+            "git@example.com:company/skills.git",
             "+refs/heads/main:refs/remotes/origin/main",
         ],
         [

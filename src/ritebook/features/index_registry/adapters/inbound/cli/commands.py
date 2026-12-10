@@ -89,6 +89,12 @@ def run_update_index(
         f"Failed to update {len(result.failed_indexes)} index(es): {', '.join(result.failed_indexes)}",
         file=stderr,
     )
+    if result.durability_failures:
+        print(
+            "Registry replacement was visible but directory synchronization failed for "
+            f"{', '.join(result.durability_failures)}. Retry these updates.",
+            file=stderr,
+        )
     return 1
 
 

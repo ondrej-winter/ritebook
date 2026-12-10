@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from ritebook.shared_kernel import parse_canonical_utc_timestamp, require_canonical_git_branch, require_index_name
+from ritebook.shared_kernel.git_sources import require_safe_persisted_source
+from ritebook.shared_kernel.text_safety import require_portable_text
 
 _GIT_OBJECT_ID_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _INDEX_DIGEST_PATTERN = re.compile(r"sha256:[0-9a-f]{64}\Z")
@@ -39,6 +41,8 @@ class AddIndexCommand:
     def __post_init__(self) -> None:
         """Validate command shape after initialization."""
         _require_non_empty(self.source, field_name="Index source")
+        require_portable_text(self.source, field_name="Index source")
+        require_safe_persisted_source(self.source, IndexSourceType.GIT_URL.value)
         if self.alias is not None:
             require_index_name(self.alias, field_name="Local alias")
         _require_optional_non_empty(self.registry_path, field_name="Registry path")
@@ -185,6 +189,10 @@ class RegisteredIndex:
         require_canonical_git_branch(self.source_branch, field_name="Source branch")
         _require_index_digest(self.index_digest)
         _require_non_empty(self.cached_index_path, field_name="Cached index path")
+        require_portable_text(self.source, field_name="Index source")
+        require_portable_text(self.cached_index_path, field_name="Cached index path")
+        if self.source_cache_path is not None:
+            require_portable_text(self.source_cache_path, field_name="Source cache path")
         parse_canonical_utc_timestamp(self.added_at, field_name="Added timestamp")
         parse_canonical_utc_timestamp(self.updated_at, field_name="Updated timestamp")
         if self.source_schema_version != 1:
@@ -228,6 +236,7 @@ class UpdateIndexResult:
     failed_indexes: tuple[str, ...] = ()
     updated_index: RegisteredIndex | None = None
     updated_indexes_metadata: tuple[RegisteredIndex, ...] = ()
+    durability_failures: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate update-index result metadata."""
@@ -240,6 +249,9 @@ class UpdateIndexResult:
             require_index_name(name, field_name="Updated local alias")
         for name in self.failed_indexes:
             require_index_name(name, field_name="Failed local alias")
+        if not set(self.durability_failures) <= set(self.failed_indexes):
+            msg = "Unconfirmed registry writes must identify failed local aliases."
+            raise ValueError(msg)
         if self.name is None and self.updated_index is not None:
             msg = "Bulk update results must not include one selected updated index."
             raise ValueError(msg)

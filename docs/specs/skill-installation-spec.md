@@ -3,7 +3,7 @@
 ## Status
 
 - State: Active
-- Revision: 3.9
+- Revision: 3.10
 - Acceptance basis: Existing lockfile-only sync and transactional direct-install
   contracts; maintainer-confirmed checkout-driven sync, landed-contribution
   reconciliation, and installation audit decisions on refresh side effects,
@@ -294,7 +294,9 @@ targets and the lockfile. Direct install retains R7's transaction guarantees.
   target; it must not copy candidate files into a live target incrementally.
 - Sync writes the lockfile by atomic same-directory replacement. A failed write
   before replacement preserves the previous complete file, or leaves it absent
-  if no file existed. The lockfile schema and deterministic ordering do not change.
+  if no file existed. A directory I/O failure after replacement reports that the
+  new lockfile may be visible with unconfirmed durability. A target placement
+  with unconfirmed durability retains any prior tree and reports its location.
 - Sync does not acquire an installation operation lock, implement an alternative
   concurrency coordinator, or promise compare-and-swap protection of lockfile
   writes. Users must run one mutating installation command at a time for the
@@ -348,8 +350,10 @@ targets and the lockfile. Direct install retains R7's transaction guarantees.
   retains the journal and backups and reports exact safe recovery paths.
 - At the start of the next operation under the same lock, Ritebook recovers an
   existing journal. If every generated-state file matches its candidate digest,
-  it finalizes committed target changes; otherwise it restores prior targets and
-  generated state.
+  it confirms directory synchronization where supported before finalizing
+  committed target changes. A synchronization error retains the recovery
+  evidence for inspection. When the candidate digests do not match, restore
+  prior targets and generated state.
 - Before recovery mutates any path, validate the private journal's ownership,
   schema, transaction identifier, and derived backup locations. State backups
   and restoration use verified directory descriptors. An invalid journal or
@@ -387,7 +391,7 @@ Each skill entry has these fields:
 | --- | --- |
 | `requirement`, `index_name`, `skill_name` | The resolved exact qualified reference, its local index alias (not the published name), and the resolved skill name. The selector follows the [shared catalog identity and path rules](shared-catalog-contract-spec.md#r1--shared-terminology-and-identity). |
 | `target`, `target_id` | The safe portable path relative to the target root (R2, R13) and its SHA-256 identity from R2. |
-| `source`, `source_type` | Safe portable Git URL and type `git_url`; machine-local repository sources are not supported. |
+| `source`, `source_type` | A portable remote Git URL with type `git_url`. Local repository paths and `file:` URLs identify machine-local sources and are invalid in a lockfile. |
 | `source_revision`, `source_branch`, `index_digest` | The verified full Git commit, canonical retrieval branch, and exact-byte index digest in [Shared Catalog Contract R6](shared-catalog-contract-spec.md#r6--source-provenance-contract). |
 | `index_schema_version` | The publisher index schema version used to install the skill. |
 | `skill_path`, `skill_file` | Safe source-repository-relative skill and `SKILL.md` paths. They include the published `skills_root` and may have more segments than the catalog selector. |
@@ -435,6 +439,8 @@ An issue entry contains `code`, `target`, and `detail`, with an optional
   `desired: false` remain readable but do not establish sync ownership. A
   redeclared target with only an undesired entry is unmanaged until sync
   establishes a new baseline. Omit undeclared entries from new state.
+- The historical status `retained` is readable only on an undesired row.
+  Reject a desired row with that status before accepting any ownership from the file.
 - `status` is `materialized` for an unchanged, installed, or reconciled target,
   or `local_changes` for a declared edited owned target preserved without force.
 - `issues` describes current declared targets that could not be materialized.
@@ -473,6 +479,9 @@ An issue entry contains `code`, `target`, and `detail`, with an optional
 - An unmanaged-target skip explains that the directory was preserved and force
   can establish a new baseline. Missing-lockfile guidance must not suggest
   contributing an entry that has no recorded baseline.
+- If an existing destination is a regular file or a special entry, explain
+  that installation requires a directory and advise choosing a different
+  destination or relocating the entry.
 - CLI handlers translate command-construction, application, adapter-validation,
   and persistence errors without traceback leakage or terminal-control injection.
 - Direct install reports success only after ownership state commits and
@@ -641,10 +650,10 @@ None.
 
 ## Revision and Handoff Notes
 
-Revision `3.9` specifies digest compatibility within schema v3, reserves sync
-state paths in both scopes, and makes direct-install recovery ownership checks
-explicit. The contribution spec owns manifest selection and reconciliation
-triggers.
+Revision `3.10` specifies what sync reports when a replacement is visible but
+directory synchronization fails. Direct-install recovery must confirm ownership
+state before removing backups and retain unverifiable legacy journals. The
+contribution spec owns manifest selection and reconciliation triggers.
 
 When implementing, verify direct-install recovery and sync interruption
 separately. Coordinate the sync candidate boundary with the registry and verify
@@ -668,14 +677,14 @@ builds, and Docker E2E. Report unavailable checks as unverified.
 
 | Acceptance checks | Current evidence |
 | --- | --- |
-| AC1 | Direct-install reconciliation unit tests, filesystem transaction integration tests, `test_installation_process_recovery.py`, and installed-wheel direct-install workflows retain locking, rollback, and recovery coverage. |
+| AC1 | [Filesystem transaction tests](../../tests/integration/features/skill_installation/adapters/outbound/test_installation_transaction.py) cover ownership directory I/O failures, verified recovery before backup removal, and an unverifiable live tree in a legacy journal. Direct-install application, process recovery, and installed-wheel workflows cover locking, rollback, and recovery. |
 | AC2 | [Sync catalog workflow tests](../../tests/integration/test_sync_catalogs.py), reconciliation tests, and installed-wheel exact/collection selection exercise candidate resolution and activation. |
 | AC3 | Filesystem-installer tests check an independent globally sorted digest vector, content, path, executable bits, symlinks, and special files. [Sync workflow tests](../../tests/integration/test_sync_workflows.py) exercise historical digests with unchanged and edited installations. |
 | AC4, AC7 | Mixed successful/edited/unmanaged reconciliation, deterministic partial-state rendering, terminal-safe CLI tests, and installed-wheel force and contribution workflows. |
-| AC5 | Filesystem sync-writer/staging fault tests and `test_sync_interruption.py` prove individual restoration, retained artifacts, whole lockfile bytes, and conservative stale/absent-lock repair after process termination. |
+| AC5 | [Sync writer tests](../../tests/integration/features/skill_installation/adapters/outbound/test_filesystem_sync_writer.py) exercise visible lockfile bytes and retained target backups after directory I/O failures. Staging fault and process-interruption tests cover restoration and conservative repair with stale or absent lock state. |
 | AC6 | No-transaction application test, held legacy-lock integration fixture, composition-root assertions, and retained direct-install process-lock test. |
 | AC8, AC11, AC12 | `test_sync_workflows.py` and installed-wheel `test_sync_lockfile_is_portable_idempotent_and_authoritative` cover relocation, custom lockfiles, missing-lock partial progress/force, and unchanged legacy artifacts. |
-| AC9 | Strict state/contribution reader tests, undesired-entry reconciliation, and invalid-selected-lock integration cases with and without force. |
+| AC9 | Strict state and contribution reader tests cover historical undesired state and invalid desired statuses. [Sync catalog integration tests](../../tests/integration/test_sync_catalogs.py) reject machine-local source paths and `file:` URLs in global registrations selected for sync and in project source declarations. |
 | AC13 | [Sync integration tests](../../tests/integration/test_sync_workflows.py) and [installed-wheel contribution workflows](../../tests/e2e/test_skill_contribution_workflow.py) cover preserved edits, local review without `.ritebook/`, and explicit manifest selection for a dislocated lockfile. |
 | AC14 | Committed-header adapter and reconciliation tests cover invalid headers and a mismatch between the committed header and its index entry. |
 | AC15–AC18 | [Sync catalog integration tests](../../tests/integration/test_sync_catalogs.py) and the [installed-wheel sync workflow](../../tests/e2e/test_sync_catalog_workflow.py) exercise declaration-only and expanded conflicts, nonportable targets, project scope, and skip-refresh with real Git fixtures. |

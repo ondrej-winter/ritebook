@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import shutil
 import subprocess
 import uuid
@@ -12,6 +11,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ritebook.adapters.outbound.git.tracked_tree import offline_git_environment
+from ritebook.features.index_registry.adapters.outbound import durable_directories
 from ritebook.features.index_registry.adapters.outbound.cache_paths import (
     is_symlink_free_under_home,
     registry_cache_root,
@@ -50,15 +51,12 @@ class GitSourceAdapter:
         _require_safe_git_url(source)
         clone_path = _managed_clone_path(source, cache_root, registry_path)
         if clone_path.exists():
-            source_branch = self._canonical_branch(clone_path)
-            self._refresh_clone(clone_path, source_branch)
+            source_branch = self._remote_default_branch(source)
+            self._refresh_clone(clone_path, source_branch, source=source)
         else:
             self._clone_source(source, clone_path)
             source_branch = self._canonical_branch(clone_path)
-        source_revision, index_content = self._capture_candidate(
-            clone_path,
-            _remote_tracking_ref(source_branch),
-        )
+        source_revision, index_content = self._capture_clone_candidate(clone_path, source_branch)
         return PreparedIndexSource(
             source=source,
             source_type=IndexSourceType.GIT_URL,
@@ -101,15 +99,12 @@ class GitSourceAdapter:
         )
         try:
             if clone_path.exists() and not force and source_branch is not None:
-                self._refresh_clone(clone_path, source_branch)
+                self._refresh_clone(clone_path, source_branch, source=source)
             else:
                 self._clone_source(source, clone_path)
             if source_branch is None:
                 source_branch = self._canonical_branch(clone_path)
-            source_revision, index_content = self._capture_candidate(
-                clone_path,
-                _remote_tracking_ref(source_branch),
-            )
+            source_revision, index_content = self._capture_clone_candidate(clone_path, source_branch)
         except (IndexSourceError, OSError) as err:
             if force:
                 with suppress(OSError):
@@ -160,10 +155,9 @@ class GitSourceAdapter:
         created = not clone.exists()
         try:
             if created:
-                clone.parent.mkdir(parents=True, exist_ok=True)
-                self._run(["git", "clone", "--no-checkout", "--no-tags", "--", source, str(clone)])
+                self._clone_source(source, clone, options=("--no-checkout", "--no-tags"))
             self._refresh_clone(clone, branch, source=source)
-            revision, content = self._capture_candidate(clone, _remote_tracking_ref(branch))
+            revision, content = self._capture_clone_candidate(clone, branch)
         except (IndexSourceError, OSError) as err:
             if created:
                 with suppress(OSError):
@@ -269,11 +263,24 @@ class GitSourceAdapter:
             index_content=index_content,
         )
 
-    def _clone_source(self, source: str, clone_path: Path) -> None:
-        clone_path.parent.mkdir(parents=True, exist_ok=True)
-        self._run(["git", "clone", "--", source, str(clone_path)])
+    def _clone_source(self, source: str, clone_path: Path, *, options: tuple[str, ...] = ()) -> None:
+        try:
+            durable_directories.ensure_durable_directory(clone_path.parent)
+        except OSError as err:
+            msg = "unable to prepare the managed Git clone directory"
+            raise IndexSourceError(msg) from err
+        self._run(["git", "clone", *options, "--", source, str(clone_path)])
 
-    def _refresh_clone(self, clone_path: Path, source_branch: str, *, source: str = "origin") -> None:
+    def _capture_clone_candidate(self, clone_path: Path, source_branch: str) -> tuple[str, bytes]:
+        # A fresh clone and one left by an interrupted add both need a durable directory entry.
+        try:
+            durable_directories.sync_directory(clone_path.parent)
+        except OSError as err:
+            msg = "unable to synchronize the managed Git clone directory; retry the operation"
+            raise IndexSourceError(msg) from err
+        return self._capture_candidate(clone_path, _remote_tracking_ref(source_branch))
+
+    def _refresh_clone(self, clone_path: Path, source_branch: str, *, source: str) -> None:
         branch_name = source_branch.removeprefix("refs/heads/")
         self._run(
             [
@@ -283,6 +290,7 @@ class GitSourceAdapter:
                 "fetch",
                 "--prune",
                 "--tags",
+                "--",
                 source,
                 f"+{source_branch}:refs/remotes/origin/{branch_name}",
             ],
@@ -437,10 +445,24 @@ def _require_safe_git_url(source: str) -> None:
 
 
 def _run_git(command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
+    environment = offline_git_environment()
+    # Hooks and tooling can export local repository selectors and an alternate index.
+    for key in (
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_GRAFT_FILE",
+        "GIT_SHALLOW_FILE",
+        "GIT_NAMESPACE",
+        "GIT_IMPLICIT_WORK_TREE",
+    ):
+        environment.pop(key, None)
+    environment["GIT_OPTIONAL_LOCKS"] = "0"
+    environment["GIT_TERMINAL_PROMPT"] = "0"
     return subprocess.run(  # noqa: S603
         command,
         check=False,
         capture_output=True,
         stdin=subprocess.DEVNULL,
-        env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0"},
+        env=environment,
     )

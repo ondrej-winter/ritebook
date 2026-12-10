@@ -818,7 +818,7 @@ target_path = ".agents/skills/tdd"
         "skill_name": "code-review",
         "target": ".claude/skills/code-review",
         "target_id": (f"sha256:{hashlib.sha256(b'.claude/skills/code-review').hexdigest()}"),
-        "source": published_repo.path.as_uri(),
+        "source": published_repo.url,
         "source_type": "git_url",
         "source_branch": "refs/heads/master",
         "index_digest": code_review["index_digest"],
@@ -1241,7 +1241,7 @@ def _publish_and_register_index(
         "indexes",
         "add",
         "--source",
-        published_repo.path.as_uri() if portable_source else str(published_repo.path),
+        published_repo.url if portable_source else str(published_repo.path),
     ]
     if alias is not None:
         add_arguments.extend(["--alias", alias])

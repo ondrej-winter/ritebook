@@ -18,6 +18,7 @@ from ritebook.features.index_registry.application.errors import (
     IndexCacheError,
     IndexRegistryError,
     IndexSourceError,
+    RegistryDurabilityError,
     UnknownIndexNameError,
 )
 from ritebook.features.index_registry.application.ports import UpdateIndexPort
@@ -72,11 +73,16 @@ class UpdateIndex(UpdateIndexPort):
         updated_indexes: list[str] = []
         updated_metadata: list[RegisteredIndex] = []
         failed_indexes: list[str] = []
+        durability_failures: list[str] = []
         skill_count = 0
         with self._transaction(command) as registry:
             for existing in registry.list():
                 try:
                     result = self._update_entry(existing, command, registry)
+                except RegistryDurabilityError:
+                    failed_indexes.append(existing.name)
+                    durability_failures.append(existing.name)
+                    continue
                 except (IndexRegistryError, ValueError):
                     failed_indexes.append(existing.name)
                     continue
@@ -90,6 +96,7 @@ class UpdateIndex(UpdateIndexPort):
             updated_indexes=tuple(updated_indexes),
             failed_indexes=tuple(failed_indexes),
             updated_indexes_metadata=tuple(updated_metadata),
+            durability_failures=tuple(durability_failures),
         )
 
     def _transaction(
@@ -128,6 +135,11 @@ class UpdateIndex(UpdateIndexPort):
                 command,
                 registry,
             )
+        except RegistryDurabilityError:
+            # The replacement clone may already be referenced by a durable registry.
+            committed = True
+            raise
+        else:
             committed = True
             return result
         finally:
@@ -177,6 +189,8 @@ class UpdateIndex(UpdateIndexPort):
         )
         try:
             registry.upsert(entry)
+        except RegistryDurabilityError:
+            raise
         except IndexRegistryError:
             if cached_index_path != previous_cache:
                 with suppress(IndexCacheError):

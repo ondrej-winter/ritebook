@@ -63,7 +63,10 @@ class PrepareContribution:
             prepared = None
             if classified.needs_review:
                 workspace = self._review.prepare(
-                    classified.repository, classified.needs_review, command.contribution_root
+                    classified.repository,
+                    classified.needs_review,
+                    command.contribution_root,
+                    selection.installed_targets,
                 )
                 self._index_regenerator.regenerate_index(classified.needs_review[0].entry, workspace)
                 prepared = self._review.commit(workspace, classified.needs_review)

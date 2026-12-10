@@ -1,0 +1,93 @@
+"""Select an isolated review location before creating any directories."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ritebook.features.skill_contribution.adapters.outbound.review_git_commands import git_output, run_git
+from ritebook.features.skill_contribution.application.errors import UnsafeContributionPathError
+from ritebook.features.skill_installation.application.dtos import target_comparison_parts
+
+if TYPE_CHECKING:
+    from ritebook.features.skill_contribution.application.dtos import ContributionLockfileEntry
+
+REVIEW_MARKER_NAME = "ritebook-contribution-workspace"
+
+
+def prepare_review_root(
+    provided: str | None, entry: ContributionLockfileEntry, installed_targets: tuple[str, ...], repository: Path
+) -> Path:
+    """Create the source namespace only after excluding installed and source trees."""
+    root = Path(provided or "~/.cache/ritebook/contributions").expanduser().absolute()
+    root /= hashlib.sha256(entry.source.encode()).hexdigest()[:16]
+    for candidate in (*root.parents, root):
+        if candidate.is_symlink() or (candidate.exists() and not candidate.is_dir()):
+            msg = "contribution workspace path contains a symlink or non-directory"
+            raise UnsafeContributionPathError(msg)
+    root = root.resolve(strict=False)
+    destination = target_comparison_parts(str(root))
+    for target in installed_targets:
+        protected = target_comparison_parts(target)
+        if destination[: len(protected)] == protected or protected[: len(destination)] == destination:
+            raise _protected_workspace()
+    effective_source = git_output(
+        repository, "remote", "get-url", "origin", failure="could not verify the review source"
+    ).removesuffix(b"\n")
+    local_source = _local_source(effective_source)
+    for parent in (root, *root.parents):
+        if (
+            parent.name.casefold() == ".git"
+            or parent == local_source
+            or (parent / "SKILL.md").is_file()
+            or _is_managed_clone_namespace(parent)
+            or _is_source_repository(parent, entry.source_revision, effective_source)
+        ):
+            raise _protected_workspace()
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _is_managed_clone_namespace(path: Path) -> bool:
+    return (
+        path.name == "git"
+        and path.parent.parent.name == "registries"
+        and re.fullmatch("[0-9a-f]{64}", path.parent.name) is not None
+    )
+
+
+def _local_source(locator: bytes) -> Path | None:
+    # Git's auth/transport configuration can route the portable source to a
+    # repository on this machine. Protect that repository even when its own
+    # remotes point elsewhere.
+    value = os.fsdecode(locator)
+    if value.startswith(("file:///", "file://localhost/")):
+        return Path.from_uri(value).resolve(strict=False)
+    path = Path(value)
+    return path.resolve(strict=False) if path.is_absolute() else None
+
+
+def _is_source_repository(path: Path, revision: str, effective_source: bytes) -> bool:
+    if (path / "HEAD").is_file() and (path / "objects").is_dir():
+        return True  # A bare Git repository is entirely repository metadata.
+    if not (path / ".git").exists():
+        return False
+    if (path / ".git" / REVIEW_MARKER_NAME).is_file():
+        return True
+    remotes = git_output(
+        path, "remote", "-v", failure="could not verify the repository containing the requested review root"
+    )
+    if any(line.partition(b"\t")[2].removesuffix(b" (fetch)") == effective_source for line in remotes.splitlines()):
+        return True
+    # A directly served source repository may have no remote. Read its Git
+    # object database without examining or refreshing the worktree index.
+    return not remotes and run_git(path, "cat-file", "-e", revision).returncode == 0
+
+
+def _protected_workspace() -> UnsafeContributionPathError:
+    return UnsafeContributionPathError(
+        "choose a contribution root outside installed skill trees, source repositories, and managed Git state"
+    )

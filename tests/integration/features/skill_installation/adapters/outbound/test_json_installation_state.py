@@ -10,6 +10,7 @@ from ritebook.features.skill_installation.adapters.outbound import (
     JsonInstallationStateAdapter,
 )
 from ritebook.features.skill_installation.application.dtos import (
+    InstallationStatus,
     InstallationWorkflow,
     OwnedInstallation,
 )
@@ -158,6 +159,7 @@ def test_json_installation_state_does_not_bootstrap_undesired_lock_entries(
         target=".agents/skills/removed",
         skill_name="removed",
         desired=False,
+        status=InstallationStatus.RETAINED,
     )
     state_file = JsonInstallationStateAdapter().lockfile(
         (current, legacy_undesired),
@@ -208,6 +210,7 @@ def test_json_installation_state_hashes_the_exact_bytes_it_parses(
         {"target_ref": 4},
         {"target_ref": "not a nickname"},
         {"target_ref": None},
+        {"desired": True, "status": "retained"},
         {"source_branch": None},
         {"unexpected": True},
     ],

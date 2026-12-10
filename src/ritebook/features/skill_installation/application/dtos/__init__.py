@@ -24,6 +24,7 @@ from ritebook.features.skill_installation.application.dtos.install_skill import 
     SyncPaths,
     TargetInspection,
     require_lock_skill_identity,
+    require_lock_status,
     require_target_nickname,
 )
 from ritebook.features.skill_installation.application.dtos.landed_reconciliation import (
@@ -71,6 +72,7 @@ __all__ = [
     "TargetInspection",
     "direct_target_id",
     "require_lock_skill_identity",
+    "require_lock_status",
     "require_portable_manifest_reference",
     "require_portable_sync_target",
     "require_target_nickname",

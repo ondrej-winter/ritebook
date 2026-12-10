@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from tests.contribution_git import committed_blob
+from tests.git_fixtures import committed_blob
 from tests.integration.conftest import GitRepository, run_git
 from tests.integration.sync_support import REFERENCE, create_sync_project
 
@@ -114,9 +114,7 @@ def test_contribution_targets_the_recorded_branch_after_source_default_changes(
     root = tmp_path.resolve()
     project = create_sync_project(root, git_repository, register=False)
     run_git(project.upstream.path, "switch", "-c", "recorded-branch")
-    added = project.cli(
-        "indexes", "add", "--source", project.upstream.path.as_uri(), "--registry-path", str(project.registry)
-    )
+    added = project.cli("indexes", "add", "--source", project.upstream.url, "--registry-path", str(project.registry))
     assert added.returncode == 0, added.stderr
     assert project.sync().returncode == 0
     baseline = json.loads(project.lockfile.read_bytes())["skills"][0]

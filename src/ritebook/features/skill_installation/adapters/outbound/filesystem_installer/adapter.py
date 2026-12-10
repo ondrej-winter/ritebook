@@ -67,7 +67,11 @@ class FilesystemSkillInstallerAdapter:
             msg = f"target {target.requested_target} is a symlink and is unsafe"
             raise UnsafeInstallPathError(msg)
         if not target_path.is_dir():
-            return TargetInspection(canonical_target=str(target_path), exists=True)
+            msg = (
+                f"target {target.requested_target} is not a directory; "
+                "choose a different target or relocate the existing entry"
+            )
+            raise UnsafeInstallPathError(msg)
         digest, matches = inspect_tree_baseline(target_path, recorded_digest)
         return TargetInspection(
             canonical_target=str(target_path),
@@ -112,6 +116,7 @@ class FilesystemSkillInstallerAdapter:
                     staged_fd = _open_child_directory(cleanup_fd, "candidate")
                     try:
                         _copy_directory(source_fd, staged_fd)
+                        sync_directory_descriptor(staged_fd)
                     finally:
                         os.close(staged_fd)
                     digest = canonical_tree_digest_at(
@@ -233,7 +238,11 @@ def _safe_relative_posix_path(value: str, *, field_name: str) -> PurePosixPath:
 
 
 def _safe_target_path(value: str) -> Path:
-    target_path = Path(value).expanduser()
+    try:
+        target_path = Path(value).expanduser()
+    except RuntimeError as err:
+        msg = "installation target path refers to an unavailable home directory"
+        raise UnsafeInstallPathError(msg) from err
     if not value or not str(target_path):
         msg = "target path must not be empty"
         raise UnsafeInstallPathError(msg)

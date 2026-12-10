@@ -65,7 +65,7 @@ def _restore_target(parent_fd: int, record: _Target, *, inspect_only: bool) -> N
     if saved is None:
         # A journal is durable before the first rename. The old tree can still
         # occupy its original path; no deletion or restoration is needed.
-        if current is None or (proof is not None and current != proof.prior):
+        if current is None or proof is None or current != proof.prior:
             raise _unverified(target)
         return
     if proof is not None and saved != proof.prior:

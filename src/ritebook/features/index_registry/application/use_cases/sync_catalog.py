@@ -17,6 +17,7 @@ from ritebook.features.index_registry.application.errors import (
     IndexCacheError,
     IndexRegistryError,
     IndexSourceError,
+    RegistryDurabilityError,
 )
 from ritebook.shared_kernel import format_canonical_utc_timestamp
 from ritebook.shared_kernel.git_sources import require_portable_git_url
@@ -191,7 +192,9 @@ class SyncCatalogs:
                     cache_root=None,
                     registry_path=binding.path,
                 )
-            if source.source_cache_path is not None:
+            if source.source_cache_path is not None and not any(
+                item.source_cache_path == source.source_cache_path for item in binding.registry.list()
+            ):
                 stack.callback(self._discard_unreferenced_source, binding, source.source, source.source_cache_path)
             published = self._index_reader.read_index(source.index_content)
             staged = stack.enter_context(self._storage.stage_index(published.cacheable_content))
@@ -225,16 +228,22 @@ class SyncCatalogs:
             raise IndexRegistryError(msg) from err
 
     def _activate(self, pending: tuple[_PendingBinding, ...]) -> None:
-        try:
-            for item in pending:
-                self._commit_binding(item)
-        finally:
-            # A later candidate can take over a clone released by an earlier
-            # alias. Inspect references only after all permitted writes finish.
-            for item in pending:
-                previous = item.binding.previous
-                if previous is not None and previous.source_cache_path is not None:
-                    self._discard_unreferenced_source(item.binding, previous.source, previous.source_cache_path)
+        with ExitStack() as cleanup:
+            cleanup.callback(self._discard_superseded_sources, pending)
+            try:
+                for item in pending:
+                    self._commit_binding(item)
+            except RegistryDurabilityError:
+                # Either registry snapshot may survive a system crash.
+                cleanup.pop_all()
+                raise
+
+    def _discard_superseded_sources(self, pending: tuple[_PendingBinding, ...]) -> None:
+        # A later candidate can take over a clone released by an earlier alias.
+        for item in pending:
+            previous = item.binding.previous
+            if previous is not None and previous.source_cache_path is not None:
+                self._discard_unreferenced_source(item.binding, previous.source, previous.source_cache_path)
 
     def _commit_binding(self, item: _PendingBinding) -> None:
         binding = item.binding
@@ -250,10 +259,14 @@ class SyncCatalogs:
                 cached_path = self._write_index(item, previous_path, force=True)
             try:
                 binding.registry.upsert(replace(item.candidate.index, cached_index_path=cached_path))
+            except RegistryDurabilityError:
+                raise
             except IndexRegistryError:
                 if cached_path != previous_path:
                     self._discard_index(binding, cached_path)
                 raise
+        except RegistryDurabilityError:
+            raise
         except (IndexRegistryError, OSError) as err:
             msg = f"unable to activate verified index {binding.alias}: {err}"
             raise IndexRegistryError(msg) from err

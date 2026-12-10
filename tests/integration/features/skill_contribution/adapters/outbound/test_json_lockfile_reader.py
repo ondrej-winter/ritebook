@@ -389,7 +389,7 @@ def test_json_lockfile_reader_rejects_missing_index_schema_version(
     "overrides",
     [
         {"desired": False},
-        {"status": "retained"},
+        {"desired": False, "status": "retained"},
     ],
 )
 def test_json_lockfile_reader_does_not_select_non_publishable_entry(
@@ -406,6 +406,12 @@ def test_json_lockfile_reader_does_not_select_non_publishable_entry(
             ContributionSkillReference.parse("platform-skills/code-review"),
             str(lockfile_path),
         )
+
+
+def test_json_lockfile_reader_rejects_retained_status_for_a_desired_entry(tmp_path: Path) -> None:
+    path = write_lockfile(tmp_path, skills=[lockfile_entry(status="retained")])
+    with pytest.raises(ContributionLockfileReadError, match="invalid status"):
+        resolve_entry(ContributionSkillReference.parse("platform-skills/code-review"), str(path))
 
 
 @pytest.mark.parametrize(

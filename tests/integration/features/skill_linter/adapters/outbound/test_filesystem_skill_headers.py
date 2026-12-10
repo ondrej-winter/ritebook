@@ -5,8 +5,15 @@ import pytest
 from ritebook.features.skill_linter.adapters.outbound.filesystem import (
     FilesystemSkillHeaderDiscovery,
 )
-from ritebook.features.skill_linter.application.dtos import SkillValidationIssue
+from ritebook.features.skill_linter.application.dtos import (
+    LintSkillsCommand,
+    SkillValidationIssue,
+    ValidatedSkill,
+    ValidatedSkillFile,
+    ValidateSkillFileCommand,
+)
 from ritebook.features.skill_linter.application.errors import LintSkillsDiscoveryError
+from ritebook.features.skill_linter.application.use_cases import LintSkills, ValidateSkillFile, ValidateSkillHeaders
 
 
 def test_discover_headers_parses_nested_skill_frontmatter(tmp_path: Path) -> None:
@@ -231,6 +238,48 @@ def test_invalid_typed_yaml_is_reported_by_both_header_boundaries(tmp_path: Path
     )
     assert isinstance(explicit, SkillValidationIssue)
     assert explicit.message == "frontmatter must be valid YAML."
+
+
+@pytest.mark.parametrize("line_ending", [b"\n", b"\r\n"])
+def test_both_apis_accept_valid_frontmatter_at_the_exact_byte_limit(tmp_path: Path, line_ending: bytes) -> None:
+    skill_file = tmp_path / "alpha" / "SKILL.md"
+    skill_file.parent.mkdir()
+    prefix = line_ending.join((b"---", b"name: alpha", b'description: "  Alpha skill.  "', b"# "))
+    suffix = line_ending.join((b"", b"---", b""))
+    header = prefix + b"x" * (65_536 - len(prefix) - len(suffix)) + suffix
+    body = "# Body can exceed the frontmatter bound\n" + "ě" * 65_536
+    skill_file.write_bytes(header + body.encode("utf-8"))
+    adapter = FilesystemSkillHeaderDiscovery()
+    validator = ValidateSkillHeaders()
+
+    lint = LintSkills(header_discovery=adapter, header_validator=validator).execute(LintSkillsCommand(str(tmp_path)))
+    explicit = ValidateSkillFile(header_reader=adapter, header_validator=validator).execute(
+        ValidateSkillFileCommand(str(skill_file), "alpha")
+    )
+
+    assert lint.issues == explicit.issues == ()
+    assert lint.validated_skills == (ValidatedSkill("alpha", "alpha", "alpha/SKILL.md", "Alpha skill."),)
+    assert explicit.validated_skill == ValidatedSkillFile("alpha", "Alpha skill.")
+
+
+def test_both_apis_require_valid_utf8_after_the_closing_delimiter(tmp_path: Path) -> None:
+    skill_file = tmp_path / "alpha" / "SKILL.md"
+    skill_file.parent.mkdir()
+    skill_file.write_bytes(b"---\nname: alpha\ndescription: Alpha skill.\n---\n# Invalid body: \xff\n")
+    adapter = FilesystemSkillHeaderDiscovery()
+    validator = ValidateSkillHeaders()
+
+    lint = LintSkills(header_discovery=adapter, header_validator=validator).execute(LintSkillsCommand(str(tmp_path)))
+    explicit = ValidateSkillFile(header_reader=adapter, header_validator=validator).execute(
+        ValidateSkillFileCommand(str(skill_file), "alpha")
+    )
+
+    message = "skill file must be readable UTF-8 text."
+    assert lint.discovered_skill_count == 1
+    assert lint.validated_skills == ()
+    assert lint.issues == (SkillValidationIssue("alpha/SKILL.md", message),)
+    assert explicit.validated_skill is None
+    assert explicit.issues == (SkillValidationIssue(str(skill_file), message),)
 
 
 def test_discover_headers_reports_invalid_utf8_and_continues(

@@ -10,7 +10,7 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 
 WORKDIR /build
 
-COPY pyproject.toml uv.lock README.md ./
+COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY src/ ./src/
 
 RUN uv build --wheel --out-dir /dist

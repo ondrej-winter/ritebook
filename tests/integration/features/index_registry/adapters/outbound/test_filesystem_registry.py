@@ -1,6 +1,8 @@
 import json
+import os
 import stat
 from pathlib import Path
+from typing import TextIO
 
 import pytest
 
@@ -29,6 +31,18 @@ def test_filesystem_registry_reads_missing_registry_as_empty(tmp_path: Path) -> 
     assert registry.get("company-skills", str(tmp_path / "indexes.json")) is None
     assert registry.list(str(tmp_path / "missing" / "indexes.json")) == ()
     assert list(tmp_path.iterdir()) == []
+
+
+def test_registry_refuses_a_fifo_without_reading_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "indexes.json"
+    os.mkfifo(path)
+
+    def fail_before_blocking(_path: Path, **_kwargs: object) -> str:
+        pytest.fail("must reject a non-regular registry before reading its content")
+
+    monkeypatch.setattr(Path, "read_text", fail_before_blocking)
+    with pytest.raises(IndexRegistryPersistenceError, match="unable to read index registry"):
+        FilesystemIndexRegistry().list(str(path))
 
 
 def test_filesystem_registry_rejects_schema_v1_without_migration(
@@ -232,6 +246,30 @@ def test_filesystem_registry_preserves_unrelated_entries(tmp_path: Path) -> None
     assert zeta_entry is not None
     assert alpha_entry.skill_count == 1
     assert zeta_entry.skill_count == 2
+
+
+def test_short_registry_write_preserves_the_previous_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "indexes.json"
+    registry = FilesystemIndexRegistry()
+    registry.upsert(entry(skill_count=1), str(path))
+    before = path.read_bytes()
+    open_descriptor = os.fdopen
+
+    def open_with_short_write(
+        descriptor: int, mode: str = "r", *, encoding: str | None = None, closefd: bool = True
+    ) -> TextIO:
+        stream = open_descriptor(descriptor, mode, encoding=encoding, closefd=closefd)
+        if mode == "w":
+            write = stream.write
+            monkeypatch.setattr(stream, "write", lambda content: write(content[:-16]))
+        return stream
+
+    monkeypatch.setattr(os, "fdopen", open_with_short_write)
+    with pytest.raises(IndexRegistryPersistenceError, match="unable to write"):
+        registry.upsert(entry(skill_count=2), str(path))
+
+    assert path.read_bytes() == before
+    assert not list(tmp_path.glob(".indexes.json.ritebook-*.tmp"))
 
 
 def test_filesystem_registry_write_transaction_preserves_unrelated_entries(

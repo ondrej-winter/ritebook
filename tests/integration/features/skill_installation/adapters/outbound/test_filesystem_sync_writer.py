@@ -1,7 +1,9 @@
 import errno
+import hashlib
 import os
 import stat
 from pathlib import Path
+from typing import BinaryIO
 from unittest.mock import patch
 
 import pytest
@@ -14,8 +16,12 @@ from ritebook.features.skill_installation.adapters.outbound.filesystem_sync_writ
     adapter as writer_module,
 )
 from ritebook.features.skill_installation.adapters.outbound.tree_digest import canonical_tree_digest
-from ritebook.features.skill_installation.application.dtos import GeneratedStateFile
-from ritebook.features.skill_installation.application.errors import InstallationPersistenceError, UnsafeInstallPathError
+from ritebook.features.skill_installation.application.dtos import GeneratedStateFile, InstalledTreeCheck
+from ritebook.features.skill_installation.application.errors import (
+    InstallationPersistenceError,
+    LockfileReconciliationError,
+    UnsafeInstallPathError,
+)
 from tests.integration.conftest import GitRepositoryFactory, valid_skill_content
 from tests.integration.sync_support import REFERENCE, create_sync_project
 
@@ -133,6 +139,39 @@ def test_sync_writer_lock_failure_keeps_completed_target(tmp_path: Path, monkeyp
         writer.write_lockfile(GeneratedStateFile(str(tmp_path / "ritebook.lock"), b"new", private=False))
     assert (target / "SKILL.md").read_text() == "new"
     assert set(tmp_path.iterdir()) == {target}
+
+
+@pytest.mark.parametrize("reconcile", [False, True])
+def test_short_lockfile_write_preserves_the_previous_complete_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, reconcile: bool
+) -> None:
+    previous = b"old whole document"
+    lock = tmp_path / "ritebook.lock"
+    lock.write_bytes(previous)
+    target = _tree(tmp_path / "target", "installed")
+    target_check = InstalledTreeCheck(str(target), canonical_tree_digest(target))
+    digest = f"sha256:{hashlib.sha256(previous).hexdigest()}"
+    candidate = GeneratedStateFile(str(lock), b"new whole document", private=False, expected_digest=digest)
+    open_descriptor = os.fdopen
+
+    def open_with_short_write(descriptor: int, mode: str) -> BinaryIO:
+        staged = open_descriptor(descriptor, mode)
+        if mode == "wb":
+            write = staged.write
+            monkeypatch.setattr(staged, "write", lambda content: write(content[:-1]))
+        return staged
+
+    monkeypatch.setattr(os, "fdopen", open_with_short_write)
+
+    writer = FilesystemSyncWriterAdapter()
+    if reconcile:
+        with pytest.raises(LockfileReconciliationError, match="not replaced"):
+            writer.write_reconciled_lockfile(candidate, (target_check,))
+    else:
+        with pytest.raises(InstallationPersistenceError, match="lockfile"):
+            writer.write_lockfile(candidate)
+    assert lock.read_bytes() == previous
+    assert set(tmp_path.iterdir()) == {lock, target}
 
 
 @pytest.mark.parametrize("fail_restore", [False, True])

@@ -3,6 +3,7 @@ import json
 import os
 import stat
 from pathlib import Path
+from typing import BinaryIO, TextIO
 
 import pytest
 
@@ -116,8 +117,9 @@ def test_direct_install_translates_an_unresolvable_registry_home(
     assert not target.exists()
 
 
-def test_direct_install_rolls_back_after_ownership_directory_sync_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("failure_point", ["short-write", "directory-sync"])
+def test_direct_install_rolls_back_after_ownership_write_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_point: str
 ) -> None:
     state = tmp_path / "state"
     state.mkdir()
@@ -131,6 +133,7 @@ def test_direct_install_rolls_back_after_ownership_directory_sync_fails(
     (staged / "guide").write_text("new skill")
     journal = state / "installation-transaction.json"
     real_fsync = os.fsync
+    open_descriptor = os.fdopen
     failed = False
 
     def fail_ownership_sync_once(fd: int) -> None:
@@ -140,7 +143,26 @@ def test_direct_install_rolls_back_after_ownership_directory_sync_fails(
             raise OSError(errno.EIO, "simulated storage error")
         real_fsync(fd)
 
-    monkeypatch.setattr(os, "fsync", fail_ownership_sync_once)
+    def open_with_short_write(descriptor: int, mode: str, *, encoding: str | None = None) -> BinaryIO | TextIO:
+        if mode != "wb":
+            return open_descriptor(descriptor, mode, encoding=encoding)
+        staged = open_descriptor(descriptor, "wb")
+        write = staged.write
+
+        def short_write(content: bytes) -> int:
+            nonlocal failed
+            if content == b"new ownership":
+                failed = True
+                return write(content[:-1])
+            return write(content)
+
+        monkeypatch.setattr(staged, "write", short_write)
+        return staged
+
+    if failure_point == "directory-sync":
+        monkeypatch.setattr(os, "fsync", fail_ownership_sync_once)
+    else:
+        monkeypatch.setattr(os, "fdopen", open_with_short_write)
     candidate = GeneratedStateFile(
         str(ownership), b"new ownership", private=True, expected_digest=_digest(b"old ownership")
     )

@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 
 from ritebook.shared_kernel.text_safety import require_portable_text
+
+if TYPE_CHECKING:
+    from urllib.parse import SplitResult
 
 GIT_URL_SOURCE_TYPE = "git_url"
 UNSAFE_GIT_SOURCE_MESSAGE = "Git URL must not include credentials; use SSH configuration or a credential helper"
@@ -21,14 +25,30 @@ def require_portable_git_url(source: str) -> None:
             parsed = urlsplit(source)
             if (
                 parsed.scheme in {"https", "http", "ssh", "git"}
-                and parsed.hostname
+                and _has_valid_url_authority(parsed)
                 and not (parsed.query or parsed.fragment)
             ):
                 return
-        elif source[1:3] not in {":/", ":\\"} and _REMOTE_GIT_LOCATOR.fullmatch(source):
+        elif (
+            not source.lower().startswith("file:/")
+            and source[1:3] not in {":/", ":\\"}
+            and _REMOTE_GIT_LOCATOR.fullmatch(source)
+        ):
             return
     msg = "Declared index source must be a Git URL, not a local path or executable Git transport."
     raise ValueError(msg)
+
+
+def _has_valid_url_authority(parsed: SplitResult) -> bool:
+    hostname = parsed.hostname
+    if not hostname or any(character.isspace() for character in hostname):
+        return False
+    try:
+        # urlsplit validates port syntax and range only when the property is read.
+        _ = parsed.port
+    except ValueError:
+        return False
+    return True
 
 
 def require_safe_persisted_source(source: str, source_type: str) -> None:

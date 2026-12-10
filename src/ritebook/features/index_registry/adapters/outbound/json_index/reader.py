@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+from ritebook.features.index_registry.adapters.outbound.regular_file import read_regular_file
 from ritebook.features.index_registry.application.dtos import (
     CachedSkillSummary,
     PublishedIndex,
@@ -18,6 +19,7 @@ from ritebook.shared_kernel import (
     SchemaV1CatalogOrderError,
     parse_schema_v1_catalog_bytes,
 )
+from ritebook.shared_kernel.strict_json import MAX_STRICT_JSON_INPUT_BYTES
 
 CANONICAL_INDEX_FILENAME = "ritebook-index.json"
 
@@ -51,13 +53,17 @@ class JsonIndexReader:
 
 def _read_cached_bytes(index_path: Path) -> bytes:
     try:
-        return index_path.read_bytes()
+        content = read_regular_file(index_path, limit=MAX_STRICT_JSON_INPUT_BYTES + 1)
     except FileNotFoundError as err:
         msg = "cached ritebook-index.json was not found"
         raise InvalidPublishedIndexError(msg) from err
     except OSError as err:
         msg = "unable to read cached ritebook-index.json"
         raise InvalidPublishedIndexError(msg) from err
+    if len(content) > MAX_STRICT_JSON_INPUT_BYTES:
+        msg = "cached ritebook-index.json exceeds the 16 MiB size limit"
+        raise InvalidPublishedIndexError(msg)
+    return content
 
 
 def _parse_catalog(content: bytes) -> SchemaV1Catalog:

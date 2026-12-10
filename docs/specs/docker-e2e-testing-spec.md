@@ -305,8 +305,8 @@ Docker E2E. It must not silently skip Docker when Docker is unavailable.
   distribution build, and separate Docker E2E build and run steps.
 - `tests/conftest.py`: suite-wide E2E classification, default deselection, and
   Docker-only `--run-e2e` enforcement.
-- `.dockerignore`: excludes developer state, credentials, caches, and generated
-  artifacts from the Docker build context.
+- `.dockerignore`: admits only the packaging inputs and Python files used by
+  `Dockerfile.e2e`. List any new package assets or fixtures explicitly.
 - `tests/e2e/conftest.py`: installed-CLI runner, temporary paths, and local Git
   fixtures.
 - [Git fixture diagnostics](../../tests/integration/test_e2e_git_diagnostics.py)

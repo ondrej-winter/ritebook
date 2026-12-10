@@ -2,6 +2,7 @@ import errno
 import os
 import stat
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
@@ -510,6 +511,31 @@ def test_filesystem_installer_tree_digest_changes_with_content_path_and_executab
     path_changed = adapter.tree_digest(str(tree))
 
     assert len({original, content_changed, executable_changed, path_changed}) == 4
+
+
+@pytest.mark.parametrize("failure", ["read-error", "short-read"])
+def test_tree_digest_rejects_an_incomplete_file_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    (tmp_path / "SKILL.md").write_bytes(b"skill\n")
+    open_descriptor = os.fdopen
+
+    def open_with_incomplete_read(descriptor: int, mode: str) -> BinaryIO:
+        file = open_descriptor(descriptor, mode)
+
+        def incomplete_read(_size: int) -> bytes:
+            if failure == "read-error":
+                msg = "injected read error"
+                raise OSError(errno.EIO, msg)
+            return b""
+
+        monkeypatch.setattr(file, "read", incomplete_read)
+        return file
+
+    monkeypatch.setattr(os, "fdopen", open_with_incomplete_read)
+
+    with pytest.raises(UnsafeInstallPathError, match=r"could not be read.*SKILL\.md"):
+        FilesystemSkillInstallerAdapter().tree_digest(str(tmp_path))
 
 
 @pytest.mark.parametrize("entry_kind", ["symlink", "fifo"])

@@ -18,6 +18,7 @@ from ritebook.features.skill_installation.application.errors import (
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
+    from typing import BinaryIO
 
 
 def absolute_path(path: Path) -> Path:
@@ -183,6 +184,13 @@ def sync_directory_descriptor(descriptor: int) -> None:
     except OSError as err:
         if err.errno not in {errno.EINVAL, errno.ENOTSUP, errno.ENOSYS}:
             raise
+
+
+def write_complete_bytes(file: BinaryIO, content: bytes) -> None:
+    """Reject an incomplete generated-state write before publication."""
+    if file.write(content) != len(content):
+        msg = "incomplete generated-state write"
+        raise OSError(errno.EIO, msg)
 
 
 def remove_path(path: Path, *, missing_parent_ok: bool = True) -> None:

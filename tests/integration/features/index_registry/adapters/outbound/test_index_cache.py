@@ -1,6 +1,7 @@
 import hashlib
 import os
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
@@ -196,6 +197,30 @@ def test_cache_directory_sync_failure_preserves_the_referenced_generation(
         cache.write_index(content=b"new", index_digest=_digest(b"new"), preserve_path=previous, **options)
     assert Path(previous).read_bytes() == b"old"
     assert list(tmp_path.rglob("ritebook-index.json")) == [Path(previous)]
+
+
+def test_short_cache_write_does_not_replace_the_referenced_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = FilesystemIndexCache()
+    options = {"name": "company-skills", "cache_root": str(tmp_path)}
+    content = b"validated index bytes"
+    digest = _digest(content)
+    previous = cache.write_index(content=content, index_digest=digest, preserve_path=None, **options)
+    open_descriptor = os.fdopen
+
+    def open_with_short_write(descriptor: int, mode: str) -> BinaryIO:
+        stream = open_descriptor(descriptor, mode)
+        write = stream.write
+        monkeypatch.setattr(stream, "write", lambda payload: write(payload[:-1]))
+        return stream
+
+    monkeypatch.setattr(os, "fdopen", open_with_short_write)
+    with pytest.raises(IndexCacheError, match="unable to write"):
+        cache.write_index(content=content, index_digest=digest, preserve_path=previous, force=True, **options)
+
+    assert Path(previous).read_bytes() == content
+    assert not list(Path(previous).parent.glob(".ritebook-index.json.ritebook-*.tmp"))
 
 
 def test_index_cache_continues_when_abandoned_generation_cleanup_fails(

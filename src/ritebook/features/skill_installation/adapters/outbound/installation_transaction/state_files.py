@@ -11,6 +11,7 @@ from ritebook.features.skill_installation.adapters.outbound.safe_filesystem impo
     open_verified_directory,
     require_directory_identity,
     sync_directory_descriptor,
+    write_complete_bytes,
 )
 from ritebook.features.skill_installation.application.errors import UnsafeInstallPathError
 
@@ -50,7 +51,7 @@ def write_regular_file(path: Path, content: bytes, *, private: bool) -> None:
         descriptor = os.open(temporary, flags, 0o600, dir_fd=parent_fd)
         try:
             with os.fdopen(descriptor, "wb") as file:
-                file.write(content)
+                write_complete_bytes(file, content)
                 file.flush()
                 if private:
                     os.fchmod(file.fileno(), 0o600)
@@ -71,7 +72,7 @@ def create_state_backup(path: Path, content: bytes) -> None:
     with open_verified_directory(path.parent, create=True, label="installation backup directory") as parent_fd:
         descriptor = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
         with os.fdopen(descriptor, "wb") as file:
-            file.write(content)
+            write_complete_bytes(file, content)
             file.flush()
             os.fsync(file.fileno())
         require_directory_identity(path.parent, parent_fd)

@@ -142,7 +142,9 @@ def _replace_index(directory: int, content: bytes, *, preserve: bool) -> None:
     descriptor = os.open(name, flags, mode=0o600, dir_fd=directory)
     try:
         with os.fdopen(descriptor, "wb") as stream:
-            stream.write(content)
+            if stream.write(content) != len(content):
+                msg = "temporary cache write did not include the full payload"
+                raise OSError(msg)
             stream.flush()
             os.fsync(stream.fileno())
         _index_exists(directory)

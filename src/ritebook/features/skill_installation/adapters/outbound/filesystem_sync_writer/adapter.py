@@ -19,6 +19,7 @@ from ritebook.features.skill_installation.adapters.outbound.safe_filesystem impo
     rename_entry,
     require_directory_identity,
     sync_directory_descriptor,
+    write_complete_bytes,
 )
 from ritebook.features.skill_installation.adapters.outbound.tree_digest import (
     canonical_tree_digest,
@@ -206,7 +207,7 @@ def _write_lockfile(
     replaced = False
     try:
         with os.fdopen(descriptor, "wb") as file:
-            file.write(candidate.content)
+            write_complete_bytes(file, candidate.content)
             file.flush()
             os.fsync(file.fileno())
         if before_replace is not None:

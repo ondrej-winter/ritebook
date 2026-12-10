@@ -176,9 +176,19 @@ def _hash_regular_file(
         _hash_record(digest, b"F", path_bytes)
         digest.update(b"1" if executable else b"0")
         digest.update(metadata.st_size.to_bytes(8, byteorder="big", signed=False))
+        observed_size = 0
         with os.fdopen(os.dup(file_fd), "rb") as file:
             while chunk := file.read(1024 * 1024):
+                observed_size += len(chunk)
+                if observed_size > metadata.st_size:
+                    break
                 digest.update(chunk)
+        if observed_size != metadata.st_size:
+            msg = f"managed skill tree file could not be read at its inspected size: {relative_path}"
+            raise UnsafeInstallPathError(msg)
+    except OSError as err:
+        msg = f"managed skill tree file could not be read: {relative_path}"
+        raise UnsafeInstallPathError(msg) from err
     finally:
         os.close(file_fd)
 

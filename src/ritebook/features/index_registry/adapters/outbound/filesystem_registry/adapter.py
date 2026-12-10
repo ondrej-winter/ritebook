@@ -20,6 +20,7 @@ from ritebook.features.index_registry.adapters.outbound.durable_directories impo
     ensure_durable_directory,
     sync_directory,
 )
+from ritebook.features.index_registry.adapters.outbound.regular_file import read_regular_file
 from ritebook.features.index_registry.application.dtos import (
     AliasOrigin,
     IndexSourceType,
@@ -351,7 +352,7 @@ def _load_entries(path: Path) -> dict[str, RegisteredIndex]:
 
 def _load_payload(path: Path, *, allow_legacy: bool = False) -> dict[str, Any]:
     try:
-        payload = decode_strict_json(path.read_text(encoding="utf-8"))
+        payload = decode_strict_json(read_regular_file(path).decode("utf-8"))
     except FileNotFoundError:
         return {"schema_version": SCHEMA_VERSION, "indexes": []}
     except (OSError, UnicodeDecodeError, StrictJsonError) as err:
@@ -410,10 +411,7 @@ def _write_payload(path: Path, payload: dict[str, object]) -> None:
         descriptor = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         temp_path = candidate
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fchmod(stream.fileno(), 0o600)
-            os.fsync(stream.fileno())
+            _write_and_sync(stream, content)
         temp_path.replace(path)
         try:
             sync_directory(path.parent)
@@ -427,6 +425,15 @@ def _write_payload(path: Path, payload: dict[str, object]) -> None:
         if temp_path is not None:
             with suppress(OSError):
                 temp_path.unlink(missing_ok=True)
+
+
+def _write_and_sync(stream: IO[str], content: str) -> None:
+    if stream.write(content) != len(content):
+        msg = "temporary registry write did not include the full payload"
+        raise OSError(msg)
+    stream.flush()
+    os.fchmod(stream.fileno(), 0o600)
+    os.fsync(stream.fileno())
 
 
 def _remove_abandoned_temporary_files(path: Path) -> None:

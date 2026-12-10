@@ -3,15 +3,17 @@
 ## Status
 
 - State: Active
-- Revision: 3.10
+- Revision: 3.11
 - Acceptance basis: Existing lockfile-only sync and transactional direct-install
   contracts; maintainer-confirmed checkout-driven sync, landed-contribution
   reconciliation, and installation audit decisions on refresh side effects,
   content, target resolution, and lockfile failure reporting; maintainer request
-  for personal skill configuration and sync.
+  for personal skill configuration and sync; maintainer-confirmed rejection of
+  a lockfile recorded for a different sync manifest.
 - Accepted by / on: Ritebook maintainer / 2026-12-08 (checkout-driven sync)
-  and 2026-12-09 (landed contributions, installation audit, and personal sync);
-  original contract acceptance not recorded.
+  and 2026-12-09 (landed contributions, installation audit, and personal sync)
+  and 2026-12-10 (sync lockfile manifest matching); original contract acceptance
+  not recorded.
 - Owner: Ritebook maintainers
 - Last reviewed: 2026-12-10
 - Implementation state: Implemented
@@ -106,7 +108,8 @@ run that rejects the target layout.
   replacement establishes fresh ownership and the candidate tree digest.
 - `--force` does not authorize replacement of symlinks, regular files, special
   files, dangerous paths, unsafe ancestry, invalid source trees, or targets that
-  changed after inspection.
+  changed after inspection. The filesystem root, user home, and working
+  directory remain protected even when named by a different path spelling.
 
 ### R2 — Requirements and portable target identity
 
@@ -241,6 +244,9 @@ target = "agents"
 - Direct entries bind `target_id` to the SHA-256 of the UTF-8 bytes of the
   canonical absolute target. Historical sync ownership rows use their portable
   target identity. Each desired row identifies one distinct canonical destination.
+  When an existing destination has more than one spelling on the current
+  filesystem, a forced replacement records one fresh ownership row for it.
+  Distinct directories on a case-sensitive filesystem keep separate records.
   Direct ownership supports both registered Git URLs and local Git repositories.
 - Direct-install ownership files use schema version 3, strict root and entry
   validation, no unknown fields, atomic same-directory replacement, and POSIX
@@ -284,6 +290,9 @@ targets and the lockfile. Direct install retains R7's transaction guarantees.
 - Each replacement is staged beside the target. Immediately before mutation,
   Ritebook revalidates symlink-free ancestry, target type, canonical identity,
   and the tree digest captured during inspection.
+- Staging and backup names are bounded independently of the target basename.
+  Creating a sibling artifact must not fail merely because a valid target
+  basename already uses the filesystem's name limit.
 - Tree hashing opens every ancestor and descendant directory without following
   symlinks. Replacement uses descriptor-relative mutation against verified parent
   directories. Removing sync transactions does not weaken these path protections.
@@ -333,6 +342,8 @@ targets and the lockfile. Direct install retains R7's transaction guarantees.
 - Backup, rollback, and interrupted-run recovery use descriptor-relative mutation
   against verified parent directories; journal entries retain stable path strings
   only for durable recovery guidance.
+- Target and recovery paths must not overlap installer-owned state, including
+  when existing directory prefixes have different spellings on the filesystem.
 - The prior target is moved to an installer-owned same-filesystem backup. The
   backup is retained until all generated-state files for the operation commit.
 - Ownership reads compute a SHA-256 digest from the exact bytes they parse.
@@ -380,10 +391,14 @@ reject missing required or unknown fields.
 `requirements_file` records a portable reference to the manifest used for sync,
 not an absolute machine path. In the standard layout, `ritebook.toml` identifies
 the manifest beside `ritebook.lock`. For a custom layout, a coincidentally
-matching filename is not evidence that the files belong together. See
+matching filename is not evidence that the files belong together. Before
+refreshing catalogs or using an existing lockfile as a baseline, sync compares
+the stored reference with the selected manifest's path relative to the lockfile.
+A mismatch fails even with `--force`, without changing the lockfile, bindings,
+or targets. A checkout moved with that relative layout unchanged still matches.
 [Skill Contribution R6](skill-contribution-spec.md#r6--data-and-provenance-requirements)
-for manifest selection and target resolution. The lockfile field set and schema
-version do not change.
+owns manifest selection and target resolution for contribution. The lockfile
+field set and schema version do not change.
 
 Each skill entry has these fields:
 
@@ -618,11 +633,11 @@ personal and project sync update independently.
 
 | ID | Requirement | Conditions and action | Expected observable result | Verification method |
 | --- | --- | --- | --- | --- |
-| AC1 | R1, R4, R5, R7 | Direct install missing and existing targets with and without force; inject state-write failures and terminate a process. | Existing targets remain without force; force records verified replacement; existing direct-install rollback and next-run recovery guarantees hold. | Direct-install application, adapter, process integration, and installed-wheel tests. |
+| AC1 | R1, R4, R5, R7 | Direct install missing and existing targets with and without force; vary case spelling and use a basename at the filesystem's limit; inject state-write failures and terminate a process. | Existing targets remain without force; force records verified replacement, with one row per physical destination; protected directories remain disallowed; rollback and next-run recovery guarantees hold. | Direct-install application, adapter, process integration, and installed-wheel tests. |
 | AC2 | R2, R3 | Sync exact and collection requirements after sources advance, then fail one refresh. | Select from verified refreshed candidates and activate bindings after conflict checks. Refresh failure changes no targets or installation state and has no stale fallback. | Application fakes and local-Git integration/E2E tests. |
 | AC3 | R4 | Vary tree creation order, timestamps, paths, executable bits, bytes, and entry types. | Equivalent trees hash identically; content-identity changes alter the digest; symlinks and special files fail. | Existing canonical-tree and filesystem adapter tests. |
 | AC4 | R5, R6 | Sync missing, unchanged, outdated, modified, and unmanaged declared targets, with and without force; omit prior declarations. | Missing targets are installed. Owned unmodified targets are rewritten only when the candidate changes or force is set. Modified or unmanaged targets survive without force; preserved edits retain the old baseline. Force replaces only safe selected targets. Omitted directories remain untouched and lose their lock entries. | Reconciliation unit tests and installed-wheel sync tests. |
-| AC5 | R7, R9 | Fail staging, a later target replacement, or lockfile persistence; kill sync after an installed target changes but before lockfile replacement. | No incomplete candidate is copied into a live target; earlier replacements may remain; lockfile bytes remain whole; rerun preserves mismatches or unmanaged targets and permits reviewed force repair without journal recovery. | Filesystem fault injection and a deterministic process-kill sync integration test. |
+| AC5 | R7, R9 | Install and update a target with a basename at the filesystem's limit. Fail staging allocation, a later target replacement, or lockfile persistence; kill sync after an installed target changes but before lockfile replacement. | Long-name targets use bounded artifacts. On failure, no incomplete candidate is copied into a live target; earlier replacements may remain; lockfile bytes remain whole; an actionable diagnostic reports possible partial progress without a traceback. Rerun preserves mismatches or unmanaged targets and permits reviewed force repair without journal recovery. | Filesystem fault injection, a deterministic process-kill sync integration test, and installed-wheel long-target sync. |
 | AC6 | R7, R11 | Exercise sync with no local state directory and with an old operation-lock file held; inspect its ports and wiring. | Sync acquires no installation operation lock or alternative coordinator and does not use the transaction journal. Concurrent sync correctness is not promised; direct-install locks still work. | Sync orchestration spy/fake tests, held legacy-lock integration fixture, and direct-install process-lock regression test. |
 | AC7 | R8, R9 | Combine a successful target, local edits, and an unmanaged directory. | Lock schema v3 records only current owned targets and sorted issues with partial state; success remains; exit is nonzero; edits suggest force or contribution, and unmanaged content suggests force without inventing a contribution baseline. | Application, CLI diagnostic, and installed-wheel tests. |
 | AC8 | R8, R11 | Run a complete sync twice, including a relocated checkout and a custom lockfile path. | No-change sync mutates no targets, produces byte-identical portable lock state, and creates no `.ritebook/` bookkeeping directory. | Local filesystem integration and installed-wheel tests. |
@@ -638,6 +653,7 @@ personal and project sync update independently.
 | AC19 | R4, R8, R10 | Reconcile selected landed entries alongside another edited skill and an unrelated issue, then reconcile the last outstanding issue. Separately, change a selected tree or the lockfile before replacement, and inject persistence failures before and after replacement. | On success one atomic update advances only verified selected entries, sets them to `materialized`, and clears only their local-change issues. All installed files and unrelated records stay unchanged. State stays partial until all declarations are materialized and no issues remain. A detected mismatch or pre-replacement failure leaves the existing bytes intact; a post-replacement failure reports possible visibility without confirmed durability or a rollback claim. | Installation-port integration, deterministic lockfile, and separate pre- and post-replacement fault injection. |
 | AC20 | R1, R3, R4 | Direct-install and sync a skill from a verified commit with tracked files affected by `export-ignore` and `export-subst`, including an executable file. | Both workflows preserve the complete tracked tree, exact committed file bytes, and executable bits; the recorded installed digest matches that tree. | Local-Git snapshot and installed-wheel tests. |
 | AC21 | R2, R5, R6, R9, R13 | In an isolated home, initialize twice; sync one skill to multiple clients from different working directories, advance Git upstream, edit one copy locally, then sync again and run project sync separately. Try escaping or reserved paths, and symlinked configuration. | Init preserves existing data; sync installs and updates only the appropriate scope, keeps local edits, renders portable lock state, and rejects unsafe paths without overwriting user configuration. | Source-CLI and installed-wheel tests with temporary homes and local Git. |
+| AC22 | R5, R8 | Select a valid custom lockfile recorded for another manifest of the same name; repeat with `--force`. Move a matching pair with its relative layout intact and rerun. | The mismatched pair is rejected before bindings, targets, or lockfile change; the relocated matching pair remains usable. | [Source-CLI sync tests](../../tests/integration/test_sync_workflows.py). |
 
 ## Assumptions
 
@@ -650,8 +666,9 @@ None.
 
 ## Revision and Handoff Notes
 
-Revision `3.10` specifies what sync reports when a replacement is visible but
-directory synchronization fails. Direct-install recovery must confirm ownership
+Revision `3.11` binds sync ownership to the recorded relative manifest reference.
+Sync reports when a replacement is visible but directory synchronization fails.
+Direct-install recovery must confirm ownership
 state before removing backups and retain unverifiable legacy journals. The
 contribution spec owns manifest selection and reconciliation triggers.
 
@@ -677,11 +694,11 @@ builds, and Docker E2E. Report unavailable checks as unverified.
 
 | Acceptance checks | Current evidence |
 | --- | --- |
-| AC1 | [Filesystem transaction tests](../../tests/integration/features/skill_installation/adapters/outbound/test_installation_transaction.py) cover ownership directory I/O failures, verified recovery before backup removal, and an unverifiable live tree in a legacy journal. Direct-install application, process recovery, and installed-wheel workflows cover locking, rollback, and recovery. |
+| AC1 | [Filesystem transaction tests](../../tests/integration/features/skill_installation/adapters/outbound/test_installation_transaction.py) cover physical ownership identity, long target names, ownership directory I/O failures, verified recovery before backup removal, and an unverifiable live tree in a legacy journal. Direct-install application, process recovery, and installed-wheel workflows cover locking, rollback, and recovery. |
 | AC2 | [Sync catalog workflow tests](../../tests/integration/test_sync_catalogs.py), reconciliation tests, and installed-wheel exact/collection selection exercise candidate resolution and activation. |
 | AC3 | Filesystem-installer tests check an independent globally sorted digest vector, content, path, executable bits, symlinks, and special files. [Sync workflow tests](../../tests/integration/test_sync_workflows.py) exercise historical digests with unchanged and edited installations. |
 | AC4, AC7 | Mixed successful/edited/unmanaged reconciliation, deterministic partial-state rendering, terminal-safe CLI tests, and installed-wheel force and contribution workflows. |
-| AC5 | [Sync writer tests](../../tests/integration/features/skill_installation/adapters/outbound/test_filesystem_sync_writer.py) exercise visible lockfile bytes and retained target backups after directory I/O failures. Staging fault and process-interruption tests cover restoration and conservative repair with stale or absent lock state. |
+| AC5 | [Sync writer tests](../../tests/integration/features/skill_installation/adapters/outbound/test_filesystem_sync_writer.py) exercise long target names, CLI guidance after partial progress, visible lockfile bytes, and retained target backups after directory I/O failures. Staging fault and process-interruption tests cover restoration and conservative repair with stale or absent lock state. |
 | AC6 | No-transaction application test, held legacy-lock integration fixture, composition-root assertions, and retained direct-install process-lock test. |
 | AC8, AC11, AC12 | `test_sync_workflows.py` and installed-wheel `test_sync_lockfile_is_portable_idempotent_and_authoritative` cover relocation, custom lockfiles, missing-lock partial progress/force, and unchanged legacy artifacts. |
 | AC9 | Strict state and contribution reader tests cover historical undesired state and invalid desired statuses. [Sync catalog integration tests](../../tests/integration/test_sync_catalogs.py) reject machine-local source paths and `file:` URLs in global registrations selected for sync and in project source declarations. |

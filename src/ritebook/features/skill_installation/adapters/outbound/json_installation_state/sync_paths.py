@@ -42,14 +42,18 @@ def resolve_sync_paths(requirements_file: str, lockfile_path: str | None) -> Syn
         ):
             msg = "project lockfile must not overwrite user configuration"
             raise RequirementsReadError(msg)
-    reference = PurePosixPath(os.path.relpath(requirements, lockfile.parent)).as_posix()
     return SyncPaths(
         lockfile_path=str(lockfile),
         requirements_file=str(requirements),
         target_root=str(requirements_target_root(requirements)),
-        requirements_reference=require_portable_manifest_reference(reference),
+        requirements_reference=manifest_reference_for(requirements, lockfile),
         user_scope=user_scope,
     )
+
+
+def manifest_reference_for(requirements: Path, lockfile: Path) -> str:
+    """Describe the selected manifest relative to its generated lockfile."""
+    return require_portable_manifest_reference(PurePosixPath(os.path.relpath(requirements, lockfile.parent)).as_posix())
 
 
 def _validate_user_files(manifest: Path, lockfile: Path) -> None:

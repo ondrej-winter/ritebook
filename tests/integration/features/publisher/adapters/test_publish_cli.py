@@ -167,6 +167,25 @@ def test_publish_rejects_empty_skills_root_without_replacing_index(
     assert index.read_bytes() == b"prior index"
 
 
+def test_publish_reports_catalog_size_limit_without_replacing_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _git(tmp_path, "init")
+    monkeypatch.chdir(tmp_path)
+    index = tmp_path / "ritebook-index.json"
+    index.write_bytes(b"prior index")
+    monkeypatch.setattr(writer, "MAX_STRICT_JSON_INPUT_BYTES", 1)
+
+    assert _publish(".") == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "exceeds the 16 MiB size limit" in captured.err
+    assert "shorten descriptions" in captured.err
+    assert index.read_bytes() == b"prior index"
+    assert not list(tmp_path.glob(".ritebook-index.json.*.tmp"))
+
+
 def test_publish_reports_primary_failure_then_leftover_temporary_filename(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

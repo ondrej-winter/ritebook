@@ -6,18 +6,22 @@ import json
 import shutil
 from typing import TYPE_CHECKING
 
+import pytest
+
 if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.e2e.conftest import CliRunner, GitRepositoryFactory, SkillWriter
 
 
+@pytest.mark.parametrize("target_name", ["installed", "s" * 240], ids=["ordinary-target", "long-target"])
 def test_checkout_driven_sync_installs_and_reuses_project_binding_without_registration(
     tmp_path: Path,
     run_cli: CliRunner,
     git_repository: GitRepositoryFactory,
     write_valid_skill: SkillWriter,
     registry_path: Path,
+    target_name: str,
 ) -> None:
     source = git_repository(tmp_path / "source")
     skill = write_valid_skill("example", "Helps with an example.")
@@ -36,13 +40,13 @@ def test_checkout_driven_sync_installs_and_reuses_project_binding_without_regist
 source = "{source.url}"
 [[skills]]
 name = "local/example"
-target_path = "installed"
+target_path = "{target_name}"
 """.lstrip(),
         encoding="utf-8",
     )
     arguments = ["skills", "sync", "--file", str(manifest), "--registry-path", str(registry_path)]
     selected_lock = consumer / "ritebook.lock"
-    target_guide = consumer / "installed" / "guide.md"
+    target_guide = consumer / target_name / "guide.md"
 
     missing = run_cli([*arguments, "--skip-index-refresh"], cwd=consumer)
     missing.assert_failure()

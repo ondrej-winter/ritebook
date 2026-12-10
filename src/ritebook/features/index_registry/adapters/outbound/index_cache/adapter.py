@@ -4,20 +4,24 @@ from __future__ import annotations
 
 import hashlib
 import os
-import tempfile
+import secrets
+import stat
 from contextlib import suppress
 from pathlib import Path
 
 from ritebook.features.index_registry.adapters.outbound.cache_paths import (
+    UnsafeCachePathError,
+    canonical_cache_location,
+    open_owned_cache_directory,
     registry_cache_root,
-)
-from ritebook.features.index_registry.adapters.outbound.durable_directories import (
-    ensure_durable_directory,
-    sync_directory,
+    require_owned_cache_path,
 )
 from ritebook.features.index_registry.application.errors import DamagedIndexGenerationError, IndexCacheError
+from ritebook.shared_kernel.identifiers import require_index_name
 
 SHA256_HEX_LENGTH = 64
+INDEX_NAME = "ritebook-index.json"
+TEMPORARY_PREFIX = f".{INDEX_NAME}."
 
 
 class FilesystemIndexCache:
@@ -33,9 +37,7 @@ class FilesystemIndexCache:
     ) -> str:
         """Return a content-addressed cache path for a local index alias."""
         digest = _digest_hex(index_digest)
-        return str(
-            registry_cache_root(cache_root, registry_path) / "indexes" / name / digest / "ritebook-index.json",
-        )
+        return str(_alias_cache_root(name, cache_root, registry_path) / digest / INDEX_NAME)
 
     def write_index(  # noqa: PLR0913
         self,
@@ -59,49 +61,36 @@ class FilesystemIndexCache:
             ),
         )
         alias_root = path.parent.parent
-        temp_path: Path | None = None
+        root = alias_root.parents[3]
+        directory_prepared = False
         try:
+            if preserve_path is not None:
+                preserve_path = str(canonical_cache_location(Path(preserve_path)))
+            require_owned_cache_path(path, root, regular_file=True)
             with suppress(IndexCacheError):
                 _recover_alias_root(
                     alias_root,
                     preserve_path=preserve_path,
                     candidate_path=str(path),
                 )
-            ensure_durable_directory(path.parent)
-            if path.exists() and not force:
-                if path.read_bytes() != content:
-                    msg = f"cached index generation does not match digest for {name}"
-                    raise DamagedIndexGenerationError(msg)
-                sync_directory(path.parent)
-                return str(path)
-            descriptor, temp_name = tempfile.mkstemp(
-                dir=path.parent,
-                prefix=f".{path.name}.",
-                suffix=".tmp",
-            )
-            temp_path = Path(temp_name)
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(content)
-                stream.flush()
-                os.fsync(stream.fileno())
-            temp_path.replace(path)
-            try:
-                sync_directory(path.parent)
-            except OSError:
-                if str(path) != preserve_path:
-                    with suppress(OSError):
-                        path.unlink()
-                raise
+            directory_prepared = True
+            with open_owned_cache_directory(path.parent, root, create=True) as generation:
+                if _index_exists(generation) and not force:
+                    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                    with os.fdopen(os.open(INDEX_NAME, flags, dir_fd=generation), "rb") as stream:
+                        if stream.read() != content:
+                            msg = f"cached index generation does not match digest for {name}"
+                            raise DamagedIndexGenerationError(msg)
+                    _sync_generation_directory(generation)
+                else:
+                    _replace_index(generation, content, preserve=str(path) == preserve_path)
         except OSError as err:
             msg = f"unable to write cached index for {name}"
             raise IndexCacheError(msg) from err
         finally:
-            if temp_path is not None:
-                with suppress(OSError):
-                    temp_path.unlink(missing_ok=True)
-            with suppress(OSError):
-                if not path.exists():
-                    path.parent.rmdir()
+            if directory_prepared:
+                with suppress(OSError), open_owned_cache_directory(alias_root, root) as alias:
+                    os.rmdir(path.parent.name, dir_fd=alias)
         return str(path)
 
     def discard_index(
@@ -113,16 +102,65 @@ class FilesystemIndexCache:
         registry_path: str | None = None,
     ) -> None:
         """Remove a content-addressed generation owned by this cache root."""
-        alias_root = registry_cache_root(cache_root, registry_path) / "indexes" / name
+        alias_root = _alias_cache_root(name, cache_root, registry_path)
         path = Path(cached_index_path)
         if not _is_owned_generation(path, alias_root):
             return
         try:
-            path.unlink(missing_ok=True)
-            path.parent.rmdir()
+            with open_owned_cache_directory(alias_root, alias_root.parents[3]) as alias:
+                _discard_generation(alias, path.parent.name)
+        except FileNotFoundError:
+            return
         except OSError as err:
             msg = f"unable to discard cached index generation for {name}"
             raise IndexCacheError(msg) from err
+
+
+def _alias_cache_root(name: str, cache_root: str | None, registry_path: str | None) -> Path:
+    try:
+        require_index_name(name, field_name="Index alias")
+        return registry_cache_root(cache_root, registry_path) / "indexes" / name
+    except (OSError, RuntimeError, ValueError) as err:
+        msg = "unable to resolve the managed index cache namespace"
+        raise IndexCacheError(msg) from err
+
+
+def _index_exists(directory: int) -> bool:
+    try:
+        mode = os.stat(INDEX_NAME, dir_fd=directory, follow_symlinks=False).st_mode
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(mode):
+        msg = "managed cache index is not a regular file"
+        raise UnsafeCachePathError(msg)
+    return True
+
+
+def _replace_index(directory: int, content: bytes, *, preserve: bool) -> None:
+    name = f"{TEMPORARY_PREFIX}{secrets.token_hex(16)}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    descriptor = os.open(name, flags, mode=0o600, dir_fd=directory)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _index_exists(directory)
+        os.replace(name, INDEX_NAME, src_dir_fd=directory, dst_dir_fd=directory)
+        try:
+            _sync_generation_directory(directory)
+        except OSError:
+            if not preserve:
+                with suppress(OSError):
+                    os.unlink(INDEX_NAME, dir_fd=directory)
+            raise
+    finally:
+        with suppress(OSError):
+            os.unlink(name, dir_fd=directory)
+
+
+def _sync_generation_directory(directory: int) -> None:
+    os.fsync(directory)
 
 
 def _digest_hex(index_digest: str) -> str:
@@ -155,37 +193,62 @@ def _recover_alias_root(
     preserve_path: str | None,
     candidate_path: str,
 ) -> None:
-    if not alias_root.exists():
-        return
     preserved = {candidate_path}
     if preserve_path is not None:
         preserved.add(preserve_path)
     try:
-        for child in alias_root.iterdir():
-            if child.is_symlink():
-                continue
-            if child.is_dir():
-                index_path = child / "ritebook-index.json"
-                for temporary_path in child.glob(".ritebook-index.json.*.tmp"):
-                    temporary_path.unlink(missing_ok=True)
-                if str(index_path) not in preserved and _is_digest_directory(child):
-                    with suppress(FileNotFoundError):
-                        index_path.unlink()
-                    with suppress(OSError):
-                        child.rmdir()
-                continue
-            if child.name.startswith(".ritebook-index.json.") and child.name.endswith(
-                ".tmp",
-            ):
-                child.unlink(missing_ok=True)
+        with open_owned_cache_directory(alias_root, alias_root.parents[3]) as alias, os.scandir(alias) as children:
+            for child in children:
+                with suppress(OSError):
+                    if child.is_dir(follow_symlinks=False) and _is_digest_directory(child.name):
+                        if str(alias_root / child.name / INDEX_NAME) in preserved:
+                            generation = _open_generation(alias, child.name)
+                            try:
+                                _discard_temporaries(generation)
+                            finally:
+                                os.close(generation)
+                        else:
+                            _discard_generation(alias, child.name)
+                    else:
+                        _discard_temporary(alias, child)
+    except FileNotFoundError:
+        return
     except OSError as err:
         msg = f"unable to recover index cache for {alias_root.name}"
         raise IndexCacheError(msg) from err
 
 
 def _is_owned_generation(path: Path, alias_root: Path) -> bool:
-    return path.name == "ritebook-index.json" and path.parent.parent == alias_root and _is_digest_directory(path.parent)
+    return path.name == INDEX_NAME and path.parent.parent == alias_root and _is_digest_directory(path.parent.name)
 
 
-def _is_digest_directory(path: Path) -> bool:
-    return len(path.name) == SHA256_HEX_LENGTH and all(character in "0123456789abcdef" for character in path.name)
+def _is_digest_directory(name: str) -> bool:
+    return len(name) == SHA256_HEX_LENGTH and all(character in "0123456789abcdef" for character in name)
+
+
+def _discard_generation(alias: int, name: str) -> None:
+    generation = _open_generation(alias, name)
+    try:
+        has_index = _index_exists(generation)
+        _discard_temporaries(generation)
+        if has_index:
+            os.unlink(INDEX_NAME, dir_fd=generation)
+    finally:
+        os.close(generation)
+    os.rmdir(name, dir_fd=alias)
+
+
+def _open_generation(alias: int, name: str) -> int:
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=alias)
+
+
+def _discard_temporaries(directory: int) -> None:
+    with os.scandir(directory) as children:
+        for child in children:
+            with suppress(OSError):
+                _discard_temporary(directory, child)
+
+
+def _discard_temporary(directory: int, entry: os.DirEntry[str]) -> None:
+    if entry.name.startswith(TEMPORARY_PREFIX) and entry.name.endswith(".tmp") and entry.is_file(follow_symlinks=False):
+        os.unlink(entry.name, dir_fd=directory)

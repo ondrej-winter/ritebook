@@ -117,6 +117,34 @@ def test_review_namespace_cannot_enclose_an_installed_target(
     assert not list((project.consumer / "reviews" / namespace).glob("review-*"))
 
 
+def test_review_workspace_leaves_unmanaged_target_untouched(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    project = _install_two_skills(tmp_path, git_repository)
+    project.requirements.write_text(
+        project.requirements.read_text().replace(
+            'name = "company-skills/other"\ntarget = "agents"',
+            'name = "company-skills/other"\ntarget_path = "existing-directory"',
+        )
+    )
+    unmanaged = project.consumer / "existing-directory"
+    unmanaged.mkdir()
+    note = unmanaged / "notes.md"
+    note.write_text("The owner keeps these files.\n")
+    synced = project.sync()
+    assert synced.returncode == 1, synced.stderr
+    assert "unmanaged-target" in synced.stderr
+    previous_lock = project.lockfile.read_bytes()
+
+    result = _contribute(project, unmanaged / "reviews")
+
+    assert result.returncode == 1, result.stdout
+    assert "choose a contribution root outside" in result.stderr
+    assert list(unmanaged.iterdir()) == [note]
+    assert note.read_text() == "The owner keeps these files.\n"
+    assert project.lockfile.read_bytes() == previous_lock
+
+
 def test_historical_target_can_host_a_review_after_its_skill_tree_is_removed(
     tmp_path: Path, git_repository: GitRepositoryFactory
 ) -> None:

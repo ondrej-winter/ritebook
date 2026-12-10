@@ -1,4 +1,4 @@
-"""Select an isolated review location before creating any directories."""
+"""Protect and allocate isolated contribution checkouts and branches."""
 
 from __future__ import annotations
 
@@ -9,11 +9,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ritebook.features.skill_contribution.adapters.outbound.review_git_commands import git_output, run_git
-from ritebook.features.skill_contribution.application.errors import UnsafeContributionPathError
+from ritebook.features.skill_contribution.application.errors import ContributionGitError, UnsafeContributionPathError
 from ritebook.features.skill_installation.application.dtos import target_comparison_parts
 
 if TYPE_CHECKING:
     from ritebook.features.skill_contribution.application.dtos import ContributionLockfileEntry
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - mutating Git-backed workflows require POSIX locks.
+    fcntl = None  # type: ignore[assignment]
 
 REVIEW_MARKER_NAME = "ritebook-contribution-workspace"
 
@@ -49,6 +54,61 @@ def prepare_review_root(
             raise _protected_workspace()
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+def create_review_branch(checkout: Path, preferred: str) -> str:
+    """Reserve a branch name across checkouts while Git creates the actual ref."""
+    if fcntl is None:
+        msg = "review branch allocation needs filesystem locking; use a supported POSIX platform"
+        raise ContributionGitError(msg)
+
+    root = checkout.parent
+    try:
+        descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            # One namespace lock protects the read-then-create sequence. Locking
+            # the directory needs no durable reservation or stale lock cleanup.
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            occupied = _review_branches(root)
+            branch = preferred
+            if branch in occupied:
+                alternative = f"{preferred}-{checkout.name.removeprefix('review-')}"
+                branch = alternative
+                suffix = 1
+                while branch in occupied:
+                    suffix += 1
+                    branch = f"{alternative}-{suffix}"
+            git_output(checkout, "switch", "-c", branch, failure="could not create the local review branch")
+        finally:
+            os.close(descriptor)
+    except OSError as err:
+        msg = "could not allocate a local review branch; inspect the contribution root before retrying"
+        raise ContributionGitError(msg) from err
+    return branch
+
+
+def _review_branches(root: Path) -> set[str]:
+    branches: set[str] = set()
+    for review in root.iterdir():
+        git_directory = review / ".git"
+        marker = git_directory / REVIEW_MARKER_NAME
+        if (
+            not review.name.startswith("review-")
+            or review.is_symlink()
+            or git_directory.is_symlink()
+            or marker.is_symlink()
+            or not marker.is_file()
+        ):
+            continue
+        refs = git_output(
+            review,
+            "for-each-ref",
+            "--format=%(refname:strip=2)",
+            "refs/heads/ritebook/",
+            failure="could not inspect an earlier review's branches; inspect the contribution root before retrying",
+        )
+        branches.update(refs.decode(errors="replace").splitlines())
+    return branches
 
 
 def _is_managed_clone_namespace(path: Path) -> bool:

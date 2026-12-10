@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import os
 import shutil
 import stat
@@ -16,13 +17,72 @@ from ritebook.features.skill_installation.application.errors import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Iterator
 
 
 def absolute_path(path: Path) -> Path:
     """Return a lexical absolute path without resolving symlinks."""
     # Path.resolve() would follow symlinks before descriptor validation.
     return Path(os.path.abspath(path.expanduser()))  # noqa: PTH100
+
+
+def directory_identity(path: Path, *, follow_symlinks: bool = False) -> tuple[int, int] | None:
+    """Return the device and inode of an existing directory, never for a non-directory."""
+    try:
+        metadata = path.stat(follow_symlinks=follow_symlinks)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return (metadata.st_dev, metadata.st_ino) if stat.S_ISDIR(metadata.st_mode) else None
+
+
+def require_unprotected_install_target(path: Path) -> None:
+    """Refuse the root, home and working directories, including equivalent spellings."""
+    try:
+        actual = directory_identity(path)
+        for label, protected in (
+            ("filesystem root", Path(path.anchor)),
+            ("the home directory", Path.home()),
+            ("the current working directory", Path.cwd()),
+        ):
+            if path == protected or (
+                actual is not None and actual == directory_identity(protected, follow_symlinks=True)
+            ):
+                msg = f"target {path} resolves to {label}"
+                raise UnsafeInstallPathError(msg)
+    except OSError as err:
+        msg = "installation target cannot be checked against protected directories"
+        raise UnsafeInstallPathError(msg) from err
+
+
+def installation_backup_path(target: Path, identifier: str) -> Path:
+    """Bind a bounded adjacent backup name to its target and operation identifier."""
+    target_digest = hashlib.sha256(target.name.encode()).hexdigest()[:32]
+    return target.with_name(f".ritebook-{identifier}-{target_digest}.previous")
+
+
+def paths_overlap(first: Path, second: Path) -> bool:
+    """Compare ancestry lexically and through shared existing filesystem entries."""
+    if first.is_relative_to(second) or second.is_relative_to(first):
+        return True
+    first_anchors = tuple(_path_anchors(first))
+    for identity, suffix in _path_anchors(second):
+        for known_identity, known_suffix in first_anchors:
+            if identity == known_identity and (
+                suffix[: len(known_suffix)] == known_suffix or known_suffix[: len(suffix)] == suffix
+            ):
+                return True
+    return False
+
+
+def _path_anchors(path: Path) -> Iterator[tuple[tuple[int, int], tuple[str, ...]]]:
+    # Compare unresolved suffixes exactly; only actual filesystem identity can
+    # establish that distinct spellings name an existing common prefix.
+    for prefix in (path, *path.parents):
+        try:
+            metadata = prefix.stat(follow_symlinks=False)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        yield (metadata.st_dev, metadata.st_ino), path.relative_to(prefix).parts
 
 
 @contextmanager

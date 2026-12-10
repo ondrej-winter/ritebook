@@ -19,6 +19,7 @@ from ritebook.features.skill_contribution.adapters.outbound.review_git_commands 
 from ritebook.features.skill_contribution.adapters.outbound.review_staging import stage_review_files
 from ritebook.features.skill_contribution.adapters.outbound.review_workspace import (
     REVIEW_MARKER_NAME,
+    create_review_branch,
     prepare_review_root,
 )
 from ritebook.features.skill_contribution.application.dtos import (
@@ -220,14 +221,7 @@ class GitReviewAdapter:
         entry = skills[0].entry
         timestamp = self._clock().astimezone(UTC).strftime("%Y%m%d%H%M%S")
         slug = re.sub(r"[^A-Za-z0-9-]+", "-", entry.skill_path).strip("-")[:80] if len(skills) == 1 else "skills"
-        branch = f"ritebook/{slug}-{timestamp}"
-        if any(
-            (review / ".git" / "refs" / "heads" / branch).is_file()
-            for review in checkout.parent.iterdir()
-            if review != checkout and not review.is_symlink()
-        ):
-            branch = f"{branch}-{checkout.name.removeprefix('review-')}"
-        _git(checkout, "switch", "-c", branch, failure="could not create the local review branch")
+        branch = create_review_branch(checkout, f"ritebook/{slug}-{timestamp}")
         stage_review_files(checkout, skills, index_name=_INDEX_NAME, revision=workspace.locked_revision)
         message = (
             f"Update {entry.skill_name} skill from Ritebook contribution"

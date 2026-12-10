@@ -249,7 +249,9 @@ validates. For local repository registrations, it re-reads the clean committed
 repository without deleting or mutating it. The previous coherent registry/cache
 binding remains usable if rebuilding fails. Ritebook removes a superseded managed
 clone only after no registry alias references it. This flag repairs consumer
-state; it does not generate or publish an upstream index.
+state; it does not generate or publish an upstream index. If a saved clone path
+is rejected as unsafe, use this forced rebuild rather than editing the path in
+the registry.
 
 The same forced update recovers schema-v1 `indexes.json` registrations from their
 saved aliases and source locations. It discovers each source's current branch and
@@ -284,7 +286,8 @@ uv run ritebook skills list --show-description
 ```
 
 `skills list` works offline from the local registry and digest-verified cached
-indexes. It does not refresh sources or read skill files.
+indexes. It does not refresh sources or read skill files. Listing a registry
+that has never been initialized does not create its directory or lock file.
 
 Non-empty output is grouped by local alias in a deterministic tree:
 
@@ -492,7 +495,10 @@ explicitly when an undeclared binding is missing or damaged.
 
 Use `--file` to read another requirements file, `--force` to replace any
 existing safe declared target directory with verified index content, and
-`--lockfile` to choose where generated lock state is written:
+`--lockfile` to choose where generated lock state is written. An existing
+lockfile must record the selected manifest relative to that lockfile; even
+`--force` cannot reuse one recorded for a different manifest. Moving both
+files together with their relative layout unchanged still works.
 
 ```bash
 uv run ritebook skills sync \
@@ -652,8 +658,11 @@ requirements file. For personal skills, pass `--lockfile ~/.config/ritebook.lock
 the reference must identify one installed copy. If the manifest cannot be
 determined unambiguously, supply `--file`. Reviews use a fresh checkout under
 `~/.cache/ritebook/contributions` and preserve earlier checkouts and edits.
-Choose a custom contribution root outside installed skill trees, source
-repositories, managed Git state, and earlier review checkouts.
+Choose a custom contribution root outside installed skill trees, unmanaged
+targets reported by sync, source repositories, managed Git state, and earlier
+review checkouts.
+If catalog validation fails, run `ritebook skills lint --root <path>` on the
+retained catalog path printed by the command to see what needs correcting.
 
 ```bash
 uv run ritebook skills contribute platform-skills/code-review \

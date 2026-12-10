@@ -11,7 +11,10 @@ from ritebook.adapters.outbound.filesystem.user_requirements import requirements
 from ritebook.features.skill_installation.adapters.outbound.installation_transaction.state_files import (
     read_regular_file,
 )
-from ritebook.features.skill_installation.adapters.outbound.json_installation_state.sync_paths import resolve_sync_paths
+from ritebook.features.skill_installation.adapters.outbound.json_installation_state.sync_paths import (
+    manifest_reference_for,
+    resolve_sync_paths,
+)
 from ritebook.features.skill_installation.adapters.outbound.safe_filesystem import absolute_path
 from ritebook.features.skill_installation.application.dtos import (
     GeneratedStateFile,
@@ -31,6 +34,7 @@ from ritebook.features.skill_installation.application.dtos import (
 )
 from ritebook.features.skill_installation.application.errors import (
     InstallationPersistenceError,
+    LockfileManifestMismatchError,
 )
 from ritebook.shared_kernel import require_safe_persisted_source
 from ritebook.shared_kernel.git_sources import require_portable_git_url
@@ -160,6 +164,9 @@ class JsonInstallationStateAdapter:
         if not path.exists():
             return InstallationStateSnapshot(entries=(), digest=None)
         snapshot = self.read_landed_lockfile(lockfile_path, requirements_file=requirements_file)
+        if snapshot.requirements_file != manifest_reference_for(Path(requirements_file), path):
+            msg = "lockfile was recorded for a different requirements file; select the matching manifest or lockfile"
+            raise LockfileManifestMismatchError(msg)
         return InstallationStateSnapshot(
             entries=tuple(entry for entry in snapshot.entries if entry.desired),
             digest=snapshot.digest,

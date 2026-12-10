@@ -145,6 +145,33 @@ def test_sync_custom_lockfile_survives_relocation_and_ignores_legacy_artifacts(
     assert {path.name: path.read_bytes() for path in (relocated / ".ritebook").iterdir()} == old
 
 
+@pytest.mark.parametrize("force", [False, True])
+def test_sync_refuses_another_manifests_lockfile_without_mutating_state(
+    tmp_path: Path, git_repository: GitRepositoryFactory, *, force: bool
+) -> None:
+    project = create_sync_project(tmp_path, git_repository)
+    project.sync().check_returncode()
+    original_lockfile = project.lockfile.read_bytes()
+    original_registry = project.registry.read_bytes()
+    project.advance_source("A new upstream version.\n")
+    other_project = tmp_path / "other-project"
+    other_project.mkdir()
+    other_manifest = other_project / project.requirements.name
+    other_manifest.write_bytes(project.requirements.read_bytes())
+    arguments = project.sync_arguments(force=force)
+    arguments[arguments.index("--file") + 1] = str(other_manifest)
+
+    result = project.cli(*arguments, cwd=other_project)
+
+    assert result.returncode == 1, result.stdout
+    assert "lockfile was recorded for a different requirements file" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert "partially completed" not in result.stderr
+    assert project.lockfile.read_bytes() == original_lockfile
+    assert project.registry.read_bytes() == original_registry
+    assert not (other_project / "skills").exists()
+
+
 def test_preserved_edit_remains_contributable_with_custom_lockfile_and_manifest(
     tmp_path: Path,
     git_repository: GitRepositoryFactory,

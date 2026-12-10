@@ -7,6 +7,7 @@ import pytest
 from ritebook.features.index_registry.adapters.outbound.filesystem_registry import (
     FilesystemIndexRegistry,
 )
+from ritebook.features.index_registry.adapters.outbound.index_cache import FilesystemIndexCache
 from ritebook.features.index_registry.application.dtos import (
     AliasOrigin,
     IndexSourceType,
@@ -26,6 +27,8 @@ def test_filesystem_registry_reads_missing_registry_as_empty(tmp_path: Path) -> 
     registry = FilesystemIndexRegistry()
 
     assert registry.get("company-skills", str(tmp_path / "indexes.json")) is None
+    assert registry.list(str(tmp_path / "missing" / "indexes.json")) == ()
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_filesystem_registry_rejects_schema_v1_without_migration(
@@ -277,6 +280,52 @@ def test_filesystem_registry_rejects_schema_v2_entry_without_alias_origin(
         registry.get("company-skills", str(path))
 
 
+def test_registry_update_through_an_alias_keeps_one_registry(tmp_path: Path) -> None:
+    path = tmp_path / "indexes.json"
+    alias = tmp_path / "alias.json"
+    registry = FilesystemIndexRegistry()
+    registry.upsert(entry(skill_count=1), str(path))
+    alias.symlink_to(path)
+
+    registry.upsert(entry(skill_count=2), str(alias))
+
+    assert alias.is_symlink()
+    assert registry.list(str(path)) == (entry(skill_count=2),)
+    assert registry.list(str(alias)) == registry.list(str(path))
+    assert list(tmp_path.glob("*.lock")) == [path.with_suffix(".json.lock")]
+
+
+def test_registry_alias_coordinates_with_the_same_writer(tmp_path: Path) -> None:
+    path = tmp_path / "indexes.json"
+    alias = tmp_path / "alias.json"
+    registry = FilesystemIndexRegistry(lock_timeout_seconds=0)
+    registry.upsert(entry(), str(path))
+    alias.symlink_to(path)
+
+    with registry.write_transaction(str(path)), pytest.raises(IndexRegistryBusyError, match="already running"):
+        registry.list(str(alias))
+
+
+def test_registry_and_cache_use_existing_on_disk_spelling(tmp_path: Path) -> None:
+    directory = tmp_path / "Configuration"
+    path = directory / "Indexes.json"
+    alias = tmp_path / "configuration" / "indexes.json"
+    registry = FilesystemIndexRegistry()
+    registry.upsert(entry(skill_count=1), str(path))
+    if not alias.exists():
+        pytest.skip("requires a case-insensitive filesystem")
+
+    registry.upsert(entry(skill_count=2), str(alias))
+
+    assert {candidate.name for candidate in directory.iterdir()} == {"Indexes.json", "Indexes.json.lock"}
+    assert registry.list(str(path)) == (entry(skill_count=2),)
+    cache = FilesystemIndexCache()
+    settings = {"name": "company-skills", "index_digest": INDEX_DIGEST, "cache_root": str(tmp_path)}
+    assert cache.cached_index_path(registry_path=str(alias), **settings) == cache.cached_index_path(
+        registry_path=str(path), **settings
+    )
+
+
 def test_filesystem_registry_recovers_abandoned_temporary_file(tmp_path: Path) -> None:
     path = tmp_path / "indexes.json"
     abandoned = tmp_path / ".indexes.json.abandoned.tmp"
@@ -286,6 +335,31 @@ def test_filesystem_registry_recovers_abandoned_temporary_file(tmp_path: Path) -
 
     assert path.is_file()
     assert not abandoned.exists()
+
+
+def test_registry_write_continues_if_abandoned_temp_cannot_be_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "indexes.json"
+    blocked = tmp_path / ".indexes.json.blocked.tmp"
+    blocked.write_text("partial", encoding="utf-8")
+    removable = tmp_path / ".indexes.json.removable.tmp"
+    removable.write_text("partial", encoding="utf-8")
+    unlink = Path.unlink
+
+    def deny_cleanup(candidate: Path, *, missing_ok: bool = False) -> None:
+        if candidate == blocked:
+            msg = "injected cleanup permission error"
+            raise PermissionError(msg)
+        unlink(candidate, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", deny_cleanup)
+    registry = FilesystemIndexRegistry()
+    registry.upsert(entry(), str(path))
+
+    assert registry.list(str(path)) == (entry(),)
+    assert blocked.is_file()
+    assert not removable.exists()
 
 
 def test_filesystem_registry_replace_failure_preserves_previous_registry(

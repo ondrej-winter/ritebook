@@ -10,6 +10,7 @@ from ritebook.features.skill_installation.adapters.outbound import (
     FilesystemInstallationTransactionAdapter,
     installation_transaction,
 )
+from ritebook.features.skill_installation.adapters.outbound.safe_filesystem import paths_overlap
 from ritebook.features.skill_installation.application.dtos import GeneratedStateFile
 from ritebook.features.skill_installation.application.errors import (
     InstallationBusyError,
@@ -18,6 +19,77 @@ from ritebook.features.skill_installation.application.errors import (
 )
 from tests.integration.conftest import GitRepositoryFactory
 from tests.integration.sync_support import REFERENCE, create_sync_project
+
+
+def test_ancestry_comparison_uses_the_host_filesystem_directory_identity(tmp_path: Path) -> None:
+    directory = tmp_path / "Area"
+    directory.mkdir()
+    alternate = directory.with_name("area")
+    same_directory = alternate.exists()
+    alternate.mkdir(exist_ok=True)
+
+    assert paths_overlap(directory, alternate / "missing") is same_directory
+    assert paths_overlap(directory / "missing", alternate / "missing" / "nested") is same_directory
+    assert not paths_overlap(directory / "one", alternate / "two")
+
+
+def test_direct_install_ownership_tracks_actual_destination_on_host_filesystem(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    project = create_sync_project(tmp_path, git_repository)
+    ownership = tmp_path / "state" / "installations.json"
+    first = project.consumer / "Review"
+    second = first.with_name("review")
+
+    def install(target: Path) -> None:
+        result = project.cli(
+            "skills",
+            "install",
+            REFERENCE,
+            "--target",
+            str(target),
+            "--force",
+            "--registry-path",
+            str(project.registry),
+            "--installation-registry-path",
+            str(ownership),
+        )
+        assert result.returncode == 0, result.stderr
+
+    install(first)
+    same_destination = second.exists() and first.samefile(second)
+    install(second)
+    records = json.loads(ownership.read_bytes())["installations"]
+    assert len(records) == (1 if same_destination else 2)
+    assert all((target / "SKILL.md").is_file() for target in (first, second))
+
+
+def test_direct_install_force_replaces_target_at_the_filesystem_name_limit(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    project = create_sync_project(tmp_path, git_repository)
+    target = project.consumer / ("a" * os.pathconf(project.consumer, "PC_NAME_MAX"))
+    target.mkdir()
+    (target / "prior.txt").write_text("old tree")
+    ownership = tmp_path / "state" / "installations.json"
+
+    result = project.cli(
+        "skills",
+        "install",
+        REFERENCE,
+        "--target",
+        str(target),
+        "--force",
+        "--registry-path",
+        str(project.registry),
+        "--installation-registry-path",
+        str(ownership),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (target / "guide.md").read_text() == "original verified guide\n"
+    assert not (target / "prior.txt").exists()
+    assert set(project.consumer.iterdir()) == {target, project.requirements}
 
 
 def test_direct_install_translates_an_unresolvable_registry_home(

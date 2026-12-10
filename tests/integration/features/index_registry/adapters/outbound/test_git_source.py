@@ -1,3 +1,4 @@
+import hashlib
 import subprocess
 from collections.abc import Sequence
 from functools import partial
@@ -252,9 +253,24 @@ def test_git_source_adapter_accepts_scp_like_ssh_username(tmp_path: Path) -> Non
     assert runner.commands[0][3] == "git@example.com:company/skills.git"
 
 
+def test_git_refresh_declines_unrecognized_cache_path_before_dispatch(tmp_path: Path) -> None:
+    runner = RecordingRunner()
+
+    with pytest.raises(IndexSourceError, match="managed Git clone"):
+        GitSourceAdapter(runner).refresh_source(
+            source="git@example.com:company/skills.git",
+            source_cache_path=str(tmp_path / "not-managed"),
+            cache_root=str(tmp_path / "cache"),
+            registry_path=str(tmp_path / "indexes.json"),
+            source_branch="refs/heads/main",
+        )
+
+    assert runner.commands == []
+
+
 def test_git_source_adapter_refreshes_existing_clone(tmp_path: Path) -> None:
-    clone_path = tmp_path / "git" / "source-id"
-    clone_path.mkdir(parents=True)
+    registry = tmp_path / "indexes.json"
+    clone_path = _existing_managed_clone(tmp_path, registry)
     runner = RecordingRunner()
 
     GitSourceAdapter(runner).refresh_source(
@@ -262,6 +278,7 @@ def test_git_source_adapter_refreshes_existing_clone(tmp_path: Path) -> None:
         source_cache_path=str(clone_path),
         cache_root=str(tmp_path),
         source_branch="refs/heads/main",
+        registry_path=str(registry),
     )
 
     assert runner.commands == [
@@ -272,6 +289,7 @@ def test_git_source_adapter_refreshes_existing_clone(tmp_path: Path) -> None:
             "fetch",
             "--prune",
             "--tags",
+            "--no-recurse-submodules",
             "--",
             "git@example.com:company/skills.git",
             "+refs/heads/main:refs/remotes/origin/main",
@@ -295,8 +313,8 @@ def test_git_source_adapter_refreshes_existing_clone(tmp_path: Path) -> None:
 
 
 def test_git_source_adapter_reads_index_from_selected_revision(tmp_path: Path) -> None:
-    clone_path = tmp_path / "git" / "source-id"
-    clone_path.mkdir(parents=True)
+    registry = tmp_path / "indexes.json"
+    clone_path = _existing_managed_clone(tmp_path, registry)
     runner = RecordingRunner(revision=b"b" * 40, index_content=b"committed bytes")
 
     result = GitSourceAdapter(runner).refresh_source(
@@ -304,6 +322,7 @@ def test_git_source_adapter_reads_index_from_selected_revision(tmp_path: Path) -
         source_cache_path=str(clone_path),
         cache_root=str(tmp_path),
         source_branch="refs/heads/main",
+        registry_path=str(registry),
     )
 
     assert result.source_revision == "b" * 40
@@ -312,8 +331,8 @@ def test_git_source_adapter_reads_index_from_selected_revision(tmp_path: Path) -
 
 
 def test_git_source_adapter_rejects_unavailable_source_revision(tmp_path: Path) -> None:
-    clone_path = tmp_path / "git" / "source-id"
-    clone_path.mkdir(parents=True)
+    registry = tmp_path / "indexes.json"
+    clone_path = _existing_managed_clone(tmp_path, registry)
 
     with pytest.raises(IndexSourceError, match="git source operation failed"):
         GitSourceAdapter(RecordingRunner(failing_operation="rev-parse")).refresh_source(
@@ -321,7 +340,16 @@ def test_git_source_adapter_rejects_unavailable_source_revision(tmp_path: Path) 
             source_cache_path=str(clone_path),
             cache_root=str(tmp_path),
             source_branch="refs/heads/main",
+            registry_path=str(registry),
         )
+
+
+def _existing_managed_clone(cache_root: Path, registry: Path) -> Path:
+    namespace = hashlib.sha256(str(registry.resolve()).encode()).hexdigest()
+    source_id = hashlib.sha256(b"git@example.com:company/skills.git").hexdigest()[:16]
+    clone_path = cache_root / "registries" / namespace / "git" / source_id
+    (clone_path / ".git").mkdir(parents=True)
+    return clone_path
 
 
 def test_git_source_adapter_translates_git_failures(tmp_path: Path) -> None:

@@ -96,7 +96,12 @@ class InstallSkill(InstallSkillPort):
                     self._committed_skill_validator.validate(source, skill),
                 )
                 planned_target = self._installer.plan_target(command.target)
-                owner = _owner_for_target(ownership, planned_target.canonical_target)
+                matching_paths = self._installer.matching_target_paths(
+                    planned_target, tuple(entry.canonical_target for entry in ownership)
+                )
+                owner = next(
+                    (entry for entry in ownership if entry.desired and entry.canonical_target in matching_paths), None
+                )
                 inspection = self._installer.inspect_target(
                     planned_target, recorded_digest=owner.installed_tree_digest if owner and not command.force else None
                 )
@@ -131,7 +136,7 @@ class InstallSkill(InstallSkillPort):
                                 *(
                                     existing
                                     for existing in ownership
-                                    if existing.canonical_target != planned_target.canonical_target
+                                    if existing.canonical_target not in matching_paths
                                 ),
                             ),
                             key=lambda item: item.target_id,
@@ -169,16 +174,6 @@ def _validate_committed_metadata(
 ) -> None:
     if committed_header.name != skill.name or committed_header.description != skill.description:
         raise CommittedSkillMetadataMismatchError(skill.path)
-
-
-def _owner_for_target(
-    entries: tuple[OwnedInstallation, ...],
-    canonical_target: str,
-) -> OwnedInstallation | None:
-    for entry in entries:
-        if entry.canonical_target == canonical_target:
-            return entry
-    return None
 
 
 def _replacement_digest(

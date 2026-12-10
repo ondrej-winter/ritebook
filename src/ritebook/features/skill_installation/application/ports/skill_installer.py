@@ -20,6 +20,9 @@ class SkillInstallerPort(Protocol):
     def plan_target(self, target: str) -> PlannedInstallTarget:
         """Resolve and validate a target without mutating the filesystem."""
 
+    def matching_target_paths(self, target: PlannedInstallTarget, recorded_paths: tuple[str, ...]) -> frozenset[str]:
+        """Return the canonical target and recorded strings identifying the same directory."""
+
     def inspect_target(self, target: PlannedInstallTarget, *, recorded_digest: str | None = None) -> TargetInspection:
         """Return the canonical identity and check any recorded installation baseline."""
 

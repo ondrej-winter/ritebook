@@ -11,11 +11,13 @@ from typing import TYPE_CHECKING
 
 from ritebook.features.skill_installation.adapters.outbound.safe_filesystem import (
     absolute_path,
+    directory_identity,
     entry_metadata,
     open_verified_directory,
     remove_entry,
     remove_path,
     require_directory_identity,
+    require_unprotected_install_target,
     sync_directory_descriptor,
 )
 from ritebook.features.skill_installation.adapters.outbound.tree_digest import (
@@ -50,6 +52,20 @@ class FilesystemSkillInstallerAdapter:
             requested_target=target,
             canonical_target=str(_safe_target_path(target)),
         )
+
+    def matching_target_paths(self, target: PlannedInstallTarget, recorded_paths: tuple[str, ...]) -> frozenset[str]:
+        """Identify existing ownership paths that name this same physical destination."""
+        path = _safe_target_path(target.canonical_target)
+        try:
+            identity = directory_identity(path)
+        except OSError as err:
+            msg = "installation target identity could not be verified"
+            raise UnsafeInstallPathError(msg) from err
+        matches = {str(path)}
+        for recorded in recorded_paths:
+            if recorded not in matches and identity is not None and _recorded_directory_identity(recorded) == identity:
+                matches.add(recorded)
+        return frozenset(matches)
 
     def tree_digest(self, target: str) -> str:
         """Return a canonical digest for one symlink-free regular file tree."""
@@ -104,10 +120,11 @@ class FilesystemSkillInstallerAdapter:
                 label=f"target parent for {target_path}",
             ) as target_parent_fd,
         ):
-            cleanup_name = _create_staging_directory(
-                target_parent_fd,
-                target_name=target_path.name,
-            )
+            try:
+                cleanup_name = _create_staging_directory(target_parent_fd)
+            except OSError as err:
+                msg = f"unable to stage replacement for target {target_path}; check free space and permissions"
+                raise InstallationPersistenceError(msg) from err
             cleanup_path = target_path.parent / cleanup_name
             try:
                 cleanup_fd = _open_child_directory(target_parent_fd, cleanup_name)
@@ -253,17 +270,7 @@ def _safe_target_path(value: str) -> Path:
     except ValueError as err:
         raise UnsafeInstallPathError(str(err)) from err
     _require_no_symlink_components(target_path, value)
-    home = absolute_path(Path.home())
-    cwd = absolute_path(Path.cwd())
-    if absolute == Path(absolute.anchor):
-        msg = f"target {value} resolves to filesystem root"
-        raise UnsafeInstallPathError(msg)
-    if absolute == home:
-        msg = f"target {value} resolves to the home directory"
-        raise UnsafeInstallPathError(msg)
-    if absolute == cwd:
-        msg = f"target {value} resolves to the current working directory"
-        raise UnsafeInstallPathError(msg)
+    require_unprotected_install_target(absolute)
     return absolute
 
 
@@ -275,16 +282,26 @@ def _require_no_symlink_components(target_path: Path, value: str) -> None:
             raise UnsafeInstallPathError(msg)
 
 
-def _create_staging_directory(parent_fd: int, *, target_name: str) -> str:
+def _recorded_directory_identity(value: str) -> tuple[int, int] | None:
+    try:
+        path = Path(value)
+        _require_no_symlink_components(path, value)
+        return directory_identity(path)
+    except (OSError, UnsafeInstallPathError):
+        # A stale inaccessible or linked record is not evidence that the targets match.
+        return None
+
+
+def _create_staging_directory(parent_fd: int) -> str:
     for _attempt in range(100):
-        name = f".{target_name}.ritebook-stage-{secrets.token_hex(8)}"
+        name = f".ritebook-stage-{secrets.token_hex(8)}"
         try:
             os.mkdir(name, mode=0o700, dir_fd=parent_fd)
         except FileExistsError:
             continue
         return name
-    msg = f"unable to allocate staging directory for target {target_name}"
-    raise InstallationPersistenceError(msg)
+    msg = "unable to allocate a unique staging directory"
+    raise FileExistsError(msg)
 
 
 def _open_child_directory(parent_fd: int, name: str) -> int:

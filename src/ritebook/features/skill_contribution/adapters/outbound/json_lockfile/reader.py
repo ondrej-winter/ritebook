@@ -87,7 +87,7 @@ class JsonContributionLockfileReader(ContributionSelectionPort):
         """Resolve exact entries against one verified manifest and lock snapshot."""
         lockfile = _resolved_lockfile_path(lockfile_path).absolute()
         payload, digest = _read_payload(lockfile)
-        entries = _parse_entries(payload)
+        entries, unmanaged_targets = _parse_lock_records(payload)
         manifest = _manifest_path(lockfile, payload["requirements_file"], requirements_file)
         user_manifest = user_requirements_path()
         if (manifest == user_manifest) != (lockfile == user_manifest.with_name("ritebook.lock")):
@@ -96,7 +96,7 @@ class JsonContributionLockfileReader(ContributionSelectionPort):
         target_root = requirements_target_root(manifest)
         selected: list[ContributionLockfileEntry] = []
         target_ids: set[str] = set()
-        installed_targets: list[str] = []
+        protected_targets = [str(target_root / target) for target in unmanaged_targets]
         catalog_paths: list[PurePosixPath] = []
         eligible_by_name: dict[str, list[ContributionLockfileEntry]] = {}
         for parsed in entries:
@@ -107,7 +107,7 @@ class JsonContributionLockfileReader(ContributionSelectionPort):
                 raise ContributionLockfileReadError(msg)
             target_ids.add(entry.target_id)
             if parsed.desired:
-                installed_targets.append(target)
+                protected_targets.append(target)
                 eligible_by_name.setdefault(entry.requirement, []).append(replace(entry, target=target))
         for reference in references:
             eligible = eligible_by_name.get(reference.requirement, [])
@@ -125,7 +125,7 @@ class JsonContributionLockfileReader(ContributionSelectionPort):
                 raise ContributionLockfileReadError(msg)
             catalog_paths.append(path)
             selected.append(entry)
-        return ContributionSelection(tuple(selected), str(lockfile), str(manifest), digest, tuple(installed_targets))
+        return ContributionSelection(tuple(selected), str(lockfile), str(manifest), digest, tuple(protected_targets))
 
 
 def _resolved_lockfile_path(lockfile_path: str | None) -> Path:
@@ -134,7 +134,7 @@ def _resolved_lockfile_path(lockfile_path: str | None) -> Path:
     return Path(lockfile_path).expanduser()
 
 
-def _parse_entries(payload: dict[str, object]) -> tuple[_ParsedEntry, ...]:
+def _parse_lock_records(payload: dict[str, object]) -> tuple[tuple[_ParsedEntry, ...], tuple[str, ...]]:
     schema_version = payload.get("schema_version")
     if type(schema_version) is not int or schema_version != SCHEMA_VERSION:
         detail = f": {schema_version}" if type(schema_version) is int else ""
@@ -155,13 +155,13 @@ def _parse_entries(payload: dict[str, object]) -> tuple[_ParsedEntry, ...]:
     if payload.get("state") not in ("complete", "partial"):
         msg = "ritebook.lock schema-v3 root is malformed"
         raise ContributionLockfileReadError(msg)
-    _validate_issues(payload.get("issues"))
+    unmanaged_targets = _unmanaged_issue_targets(payload.get("issues"))
 
     skills = payload.get("skills")
     if not isinstance(skills, list):
         msg = "ritebook.lock must contain a skills array"
         raise ContributionLockfileReadError(msg)
-    return tuple(_entry_from_json(entry, position=position) for position, entry in enumerate(skills))
+    return tuple(_entry_from_json(entry, position=position) for position, entry in enumerate(skills)), unmanaged_targets
 
 
 def _read_payload(path: Path) -> tuple[dict[str, object], str]:
@@ -228,10 +228,11 @@ def _portable_target(entry: ContributionLockfileEntry) -> str:
     return target
 
 
-def _validate_issues(value: object) -> None:
+def _unmanaged_issue_targets(value: object) -> tuple[str, ...]:
     if not isinstance(value, list):
         msg = "ritebook.lock schema-v3 root is malformed"
         raise ContributionLockfileReadError(msg)
+    targets: list[str] = []
     for issue in value:
         if not isinstance(issue, dict):
             msg = "ritebook.lock issues entries must be JSON objects"
@@ -256,9 +257,12 @@ def _validate_issues(value: object) -> None:
                 code=issue["code"], target=issue["target"], detail=issue["detail"], requirement=requirement
             )
             record.validate_lockfile_text()
+            if record.code == "unmanaged-target":
+                targets.append(require_portable_sync_target(record.target))
         except ValueError as err:
             msg = "ritebook.lock issue entry is malformed"
             raise ContributionLockfileReadError(msg) from err
+    return tuple(targets)
 
 
 def _entry_from_json(entry: object, *, position: int) -> _ParsedEntry:

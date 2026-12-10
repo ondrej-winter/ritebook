@@ -67,6 +67,36 @@ def test_index_cache_preserves_current_generation_while_staging_next(
     assert Path(new_path).read_bytes() == new_content
 
 
+def test_staging_pins_previous_generation_under_an_equivalent_cache_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = FilesystemIndexCache()
+    root = tmp_path / "Cache"
+    alias = tmp_path / "cache"
+    settings = {"name": "company-skills", "cache_root": str(root)}
+    previous = Path(
+        cache.write_index(content=b"existing", index_digest=_digest(b"existing"), preserve_path=None, **settings)
+    )
+    if not alias.is_dir():
+        pytest.skip("requires a case-insensitive filesystem")
+    protected_paths: list[str | None] = []
+
+    def observe_preservation(_alias_root: Path, *, preserve_path: str | None, candidate_path: str) -> None:
+        protected_paths.append(preserve_path)
+        assert candidate_path != str(previous)
+
+    monkeypatch.setattr(adapter, "_recover_alias_root", observe_preservation)
+    cache.write_index(
+        content=b"candidate",
+        index_digest=_digest(b"candidate"),
+        preserve_path=str(alias / previous.relative_to(root)),
+        **settings,
+    )
+
+    assert protected_paths == [str(previous)]
+    assert previous.read_bytes() == b"existing"
+
+
 def test_index_cache_rejects_content_that_does_not_match_digest(tmp_path: Path) -> None:
     cache = FilesystemIndexCache()
 
@@ -154,11 +184,11 @@ def test_cache_directory_sync_failure_preserves_the_referenced_generation(
     options = {"name": "company-skills", "cache_root": str(tmp_path)}
     previous = cache.write_index(content=b"old", index_digest=_digest(b"old"), preserve_path=None, **options)
 
-    def fail_directory_sync(_directory: Path) -> None:
+    def fail_directory_sync(_directory: int) -> None:
         msg = "injected generation directory synchronization failure"
         raise OSError(msg)
 
-    monkeypatch.setattr(adapter, "sync_directory", fail_directory_sync)
+    monkeypatch.setattr(adapter, "_sync_generation_directory", fail_directory_sync)
     with pytest.raises(IndexCacheError, match="unable to write"):
         cache.write_index(content=b"new", index_digest=_digest(b"new"), preserve_path=previous, **options)
     assert Path(previous).read_bytes() == b"old"

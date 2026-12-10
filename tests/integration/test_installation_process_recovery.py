@@ -110,7 +110,7 @@ def test_next_operation_recovers_after_real_process_kill(tmp_path: Path, interve
             pass
         assert (target / "SKILL.md").read_bytes() == expected
         assert journal_path.is_file()
-        assert bool(list(target.parent.glob(".code-review.ritebook-*.previous"))) == had_prior
+        assert bool(list(target.parent.glob(".ritebook-*.previous"))) == had_prior
         return
     with recovery:
         pass
@@ -119,7 +119,7 @@ def test_next_operation_recovers_after_real_process_kill(tmp_path: Path, interve
     else:
         assert not target.exists()
     assert not journal_path.exists()
-    assert not list(target.parent.glob(".code-review.ritebook-*.previous"))
+    assert not list(target.parent.glob(".ritebook-*.previous"))
 
 
 def _wait_for_path(path: Path) -> None:

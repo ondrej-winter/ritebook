@@ -207,7 +207,7 @@ def test_index_regeneration_adapter_rejects_symlinked_checkout_ancestor(
     assert publisher.commands == []
 
 
-def test_index_regeneration_adapter_converts_validation_failure_without_details(
+def test_index_regeneration_adapter_gives_lint_guidance_without_disclosing_validation_payload(
     tmp_path: Path,
 ) -> None:
     publisher = FakePublisher(
@@ -220,6 +220,7 @@ def test_index_regeneration_adapter_converts_validation_failure_without_details(
             ],
         ),
     )
+    workspace = contribution_workspace(tmp_path)
 
     with pytest.raises(
         SkillContributionValidationError,
@@ -227,11 +228,15 @@ def test_index_regeneration_adapter_converts_validation_failure_without_details(
     ) as exc_info:
         PublisherIndexRegeneratorAdapter(publisher=publisher).regenerate_index(
             contribution_entry(),
-            contribution_workspace(tmp_path),
+            workspace,
         )
 
-    assert "secret skill content" not in str(exc_info.value)
-    assert "SKILL.md" not in str(exc_info.value)
+    detail = str(exc_info.value)
+    assert "ritebook skills lint --root" in detail
+    assert str(Path(workspace.checkout_path) / "skills") in detail
+    assert "retry" in detail
+    assert "secret skill content" not in detail
+    assert "SKILL.md" not in detail
 
 
 def test_index_regeneration_adapter_converts_publisher_failure_without_details(

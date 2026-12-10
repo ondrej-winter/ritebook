@@ -33,6 +33,33 @@ def test_json_lockfile_reader_resolves_exact_requirement(tmp_path: Path) -> None
     assert result.target == str(tmp_path / ".agents/skills/code-review")
 
 
+def test_lockfile_selection_protects_unmanaged_targets_without_making_them_eligible(tmp_path: Path) -> None:
+    unmanaged = ".agents/skills/example"
+    unknown_reference = ContributionSkillReference.parse("platform-skills/example")
+    lockfile = write_lockfile(
+        tmp_path,
+        overrides={
+            "state": "partial",
+            "issues": [
+                {
+                    "code": "unmanaged-target",
+                    "target": unmanaged,
+                    "requirement": unknown_reference.requirement,
+                    "detail": "target exists but is not owned by Ritebook",
+                }
+            ],
+        },
+    )
+    reader = JsonContributionLockfileReader()
+    reference = ContributionSkillReference.parse("platform-skills/code-review")
+
+    result = reader.select((reference,), str(lockfile), None)
+
+    assert str(tmp_path / unmanaged) in result.installed_targets
+    with pytest.raises(ContributionLockfileEntryNotFoundError, match="no lockfile entry"):
+        reader.select((unknown_reference,), str(lockfile), None)
+
+
 def test_json_lockfile_reader_defaults_to_repo_lockfile(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

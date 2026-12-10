@@ -63,7 +63,7 @@ class SyncGitSourcePort(GitSourcePort, Protocol):
     ) -> PreparedIndexSource:
         """Read a project branch, freshly discovering the default when omitted."""
 
-    def verify_bound_commit(self, index: RegisteredIndex, *, project_registry_path: str | None) -> None:
+    def verify_bound_commit(self, index: RegisteredIndex, *, registry_path: str, project_scoped: bool) -> None:
         """Check committed index bytes, retrieving only the recorded commit if necessary."""
 
 

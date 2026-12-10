@@ -4,8 +4,13 @@ import re
 from pathlib import Path
 from typing import cast
 
-from ritebook.features.skill_installation.adapters.outbound.safe_filesystem import absolute_path
-from ritebook.features.skill_installation.application.errors import InstallationPersistenceError
+from ritebook.features.skill_installation.adapters.outbound.safe_filesystem import (
+    absolute_path,
+    installation_backup_path,
+    paths_overlap,
+    require_unprotected_install_target,
+)
+from ritebook.features.skill_installation.application.errors import InstallationPersistenceError, UnsafeInstallPathError
 from ritebook.shared_kernel.strict_json import parse_strict_json_bytes
 from ritebook.shared_kernel.text_safety import require_portable_text
 
@@ -18,7 +23,7 @@ def parse_journal(content: bytes, path: Path, *, lock_path: Path, ownership_path
     """Validate all records and bind their artifact paths to the held operation lock."""
     try:
         return _validated_document(content, path, lock_path=lock_path, ownership_path=ownership_path)
-    except ValueError as err:
+    except (ValueError, UnsafeInstallPathError) as err:
         msg = f"invalid installation recovery journal; inspect the retained journal at {path}"
         raise InstallationPersistenceError(msg) from err
 
@@ -58,10 +63,9 @@ def _validated_document(content: bytes, path: Path, *, lock_path: Path, ownershi
             or type(state["private"]) is not bool
             or not isinstance(digest, str)
             or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest)
-            or destination in {path, lock_path}
-            or destination.is_relative_to(root.parent)
+            or any(paths_overlap(destination, other) for other in (path, lock_path, root.parent))
             or destination in destinations
-            or any(destination.is_relative_to(target) or target.is_relative_to(destination) for target in targets)
+            or any(paths_overlap(destination, target) for target in targets)
             or destination.parent != ownership_path.parent
             or not state["private"]
         ):
@@ -74,13 +78,16 @@ def _validate_mutations(mutations: list[dict[str, object]], reserved: set[Path],
     targets: set[Path] = set()
     for mutation in mutations:
         target = _absolute_record_path(mutation["target_path"])
+        backup = _absolute_record_path(mutation["backup_path"])
+        require_unprotected_install_target(target)
+        # Existing v1 journals use target-prefixed names and must remain recoverable.
+        legacy_backup = target.with_name(f".{target.name}.ritebook-{identifier}.previous")
         if (
             mutation["kind"] != "replace"
             or type(mutation["had_prior"]) is not bool
-            or _absolute_record_path(mutation["backup_path"])
-            != target.with_name(f".{target.name}.ritebook-{identifier}.previous")
-            or target in (Path.home(), Path.cwd())
-            or any(target.is_relative_to(other) or other.is_relative_to(target) for other in reserved | targets)
+            or paths_overlap(backup, target)
+            or backup not in (installation_backup_path(target, identifier), legacy_backup)
+            or any(paths_overlap(target, other) or paths_overlap(backup, other) for other in reserved | targets)
         ):
             raise ValueError
         targets.add(target)

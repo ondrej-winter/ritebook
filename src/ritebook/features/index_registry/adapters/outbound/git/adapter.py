@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
 import subprocess
-import uuid
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from pathlib import Path
@@ -13,9 +11,14 @@ from typing import TYPE_CHECKING
 
 from ritebook.adapters.outbound.git.tracked_tree import offline_git_environment
 from ritebook.features.index_registry.adapters.outbound import durable_directories
-from ritebook.features.index_registry.adapters.outbound.cache_paths import (
-    is_symlink_free_under_home,
-    registry_cache_root,
+from ritebook.features.index_registry.adapters.outbound.git.managed_paths import (
+    checked_clone_path,
+    discard_managed_clone,
+    managed_clone_path,
+    project_clone_path,
+    refresh_clone_path,
+    require_standalone_clone,
+    unavailable_clone,
 )
 from ritebook.features.index_registry.application.dtos import (
     IndexSourceType,
@@ -46,17 +49,22 @@ class GitSourceAdapter:
     ) -> PreparedIndexSource:
         """Prepare a source for add-index."""
         source_path = Path(source).expanduser()
-        if source_path.exists():
+        if _source_exists(source_path):
             return self._local_source(source_path.absolute())
         _require_safe_git_url(source)
-        clone_path = _managed_clone_path(source, cache_root, registry_path)
-        if clone_path.exists():
-            source_branch = self._remote_default_branch(source)
-            self._refresh_clone(clone_path, source_branch, source=source)
-        else:
-            self._clone_source(source, clone_path)
-            source_branch = self._canonical_branch(clone_path)
-        source_revision, index_content = self._capture_clone_candidate(clone_path, source_branch)
+        try:
+            clone_path = managed_clone_path(source, cache_root, registry_path)
+            checked_path = checked_clone_path(clone_path, source, registry_path)
+            if checked_path.exists():
+                require_standalone_clone(checked_path)
+                source_branch = self._remote_default_branch(source)
+                self._refresh_clone(checked_path, source_branch, source=source)
+            else:
+                self._clone_source(source, checked_path)
+                source_branch = self._canonical_branch(checked_path)
+            source_revision, index_content = self._capture_clone_candidate(checked_path, source_branch)
+        except (OSError, RuntimeError) as err:
+            raise unavailable_clone() from err
         return PreparedIndexSource(
             source=source,
             source_type=IndexSourceType.GIT_URL,
@@ -79,7 +87,7 @@ class GitSourceAdapter:
     ) -> PreparedIndexSource:
         """Refresh or rebuild a remembered source for update-index."""
         source_path = Path(source).expanduser()
-        if source_cache_path is None and source_path.exists():
+        if source_cache_path is None and _source_exists(source_path):
             if source_branch is None and not force:
                 msg = "registered local Git index has no canonical source branch"
                 raise IndexSourceError(msg)
@@ -88,30 +96,24 @@ class GitSourceAdapter:
             msg = "registered Git URL index has no canonical source branch"
             raise IndexSourceError(msg)
         _require_safe_git_url(source)
-        clone_path = (
-            _fresh_managed_clone_path(source, cache_root, registry_path)
-            if force
-            else (
-                Path(source_cache_path).expanduser()
-                if source_cache_path
-                else _managed_clone_path(source, cache_root, registry_path)
-            )
-        )
+        clone_path = None
         try:
-            if clone_path.exists() and not force and source_branch is not None:
-                self._refresh_clone(clone_path, source_branch, source=source)
+            clone_path = refresh_clone_path(source, source_cache_path, cache_root, registry_path, force=force)
+            checked_path = checked_clone_path(clone_path, source, registry_path)
+            if checked_path.exists() and not force and source_branch is not None:
+                require_standalone_clone(checked_path)
+                self._refresh_clone(checked_path, source_branch, source=source)
             else:
-                self._clone_source(source, clone_path)
+                self._clone_source(source, checked_path)
             if source_branch is None:
-                source_branch = self._canonical_branch(clone_path)
-            source_revision, index_content = self._capture_clone_candidate(clone_path, source_branch)
-        except (IndexSourceError, OSError) as err:
-            if force:
-                with suppress(OSError):
-                    _discard_managed_clone(clone_path, source, cache_root, registry_path)
-            if isinstance(err, OSError):
-                msg = "unable to prepare managed Git source"
-                raise IndexSourceError(msg) from err
+                source_branch = self._canonical_branch(checked_path)
+            source_revision, index_content = self._capture_clone_candidate(checked_path, source_branch)
+        except (IndexSourceError, OSError, RuntimeError) as err:
+            if force and clone_path is not None:
+                with suppress(IndexSourceError, OSError, RuntimeError):
+                    discard_managed_clone(clone_path, source, cache_root, registry_path)
+            if not isinstance(err, IndexSourceError):
+                raise unavailable_clone() from err
             raise
         return PreparedIndexSource(
             source=source,
@@ -133,13 +135,13 @@ class GitSourceAdapter:
     ) -> None:
         """Remove an unreferenced managed clone when it belongs to this registry."""
         try:
-            _discard_managed_clone(
+            discard_managed_clone(
                 Path(source_cache_path).expanduser(),
                 source,
                 cache_root,
                 registry_path,
             )
-        except OSError as err:
+        except (OSError, RuntimeError) as err:
             msg = "unable to discard managed Git source"
             raise IndexSourceError(msg) from err
 
@@ -150,18 +152,20 @@ class GitSourceAdapter:
     ) -> PreparedIndexSource:
         """Fetch only the selected branch into a project-owned clone."""
         source = declaration.source
-        clone = _project_clone_path(source, registry_path)
+        clone = project_clone_path(source, registry_path)
         branch = declaration.branch or self._remote_default_branch(source)
         created = not clone.exists()
         try:
             if created:
                 self._clone_source(source, clone, options=("--no-checkout", "--no-tags"))
+            else:
+                require_standalone_clone(clone)
             self._refresh_clone(clone, branch, source=source)
             revision, content = self._capture_clone_candidate(clone, branch)
         except (IndexSourceError, OSError) as err:
             if created:
-                with suppress(OSError):
-                    _discard_managed_clone(clone, source, None, registry_path)
+                with suppress(IndexSourceError, OSError, RuntimeError):
+                    discard_managed_clone(clone, source, None, registry_path)
             msg = "unable to read the selected project Git branch"
             raise IndexSourceError(msg) from err
         return PreparedIndexSource(
@@ -174,17 +178,19 @@ class GitSourceAdapter:
             source_cache_path=str(clone),
         )
 
-    def verify_bound_commit(self, index: RegisteredIndex, *, project_registry_path: str | None) -> None:
+    def verify_bound_commit(self, index: RegisteredIndex, *, registry_path: str, project_scoped: bool) -> None:
         """Verify the exact committed index, fetching only its recorded object if needed."""
         path = index.source_cache_path
-        if project_registry_path is not None and path != str(_project_clone_path(index.source, project_registry_path)):
+        if project_scoped and path != str(project_clone_path(index.source, registry_path)):
             msg = "project binding does not refer to its managed Git clone"
             raise IndexSourceError(msg)
-        if path is None or not Path(path).is_dir():
+        if path is None:
             msg = "bound source repository is unavailable"
             raise IndexSourceError(msg)
-        command = ["git", "-C", path, "cat-file", "-t", index.source_revision]
         try:
+            clone = checked_clone_path(Path(path), index.source, registry_path)
+            require_standalone_clone(clone)
+            command = ["git", "-C", str(clone), "cat-file", "-t", index.source_revision]
             current = self._runner(command)
             if current.returncode != 0:
                 require_portable_git_url(index.source)
@@ -192,7 +198,7 @@ class GitSourceAdapter:
                     [
                         "git",
                         "-C",
-                        path,
+                        str(clone),
                         "fetch",
                         "--no-tags",
                         "--no-write-fetch-head",
@@ -203,13 +209,13 @@ class GitSourceAdapter:
                     ],
                 )
                 current = self._run(command)
-        except (IndexSourceError, ValueError, OSError) as err:
+        except (IndexSourceError, ValueError, OSError, RuntimeError) as err:
             msg = "unable to retrieve the exact bound Git commit"
             raise IndexSourceError(msg) from err
         if current.stdout != b"commit\n":
             msg = "bound Git object is not a commit"
             raise IndexSourceError(msg)
-        _, content = self._capture_candidate(Path(path), index.source_revision)
+        _, content = self._capture_candidate(clone, index.source_revision)
         if f"sha256:{hashlib.sha256(content).hexdigest()}" != index.index_digest:
             msg = "bound commit's index does not match the recorded digest"
             raise IndexSourceError(msg)
@@ -233,7 +239,7 @@ class GitSourceAdapter:
         *,
         source_branch: str | None = None,
     ) -> PreparedIndexSource:
-        if not (source_path / ".git").exists():
+        if not _source_exists(source_path / ".git"):
             msg = "local index source must be a Git repository"
             raise IndexSourceError(msg)
         status = self._run(
@@ -290,6 +296,7 @@ class GitSourceAdapter:
                 "fetch",
                 "--prune",
                 "--tags",
+                "--no-recurse-submodules",
                 "--",
                 source,
                 f"+{source_branch}:refs/remotes/origin/{branch_name}",
@@ -389,49 +396,6 @@ class GitSourceAdapter:
         return result
 
 
-def _managed_clone_path(
-    source: str,
-    cache_root: str | None,
-    registry_path: str | None,
-) -> Path:
-    digest = hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
-    return registry_cache_root(cache_root, registry_path) / "git" / digest
-
-
-def _project_clone_path(source: str, registry_path: str) -> Path:
-    path = _managed_clone_path(source, None, registry_path)
-    if not is_symlink_free_under_home(path / ".git") or (path.exists() and not (path / ".git").is_dir()):
-        msg = "managed project Git clone path is unsafe or is not a clone"
-        raise IndexSourceError(msg)
-    return path
-
-
-def _fresh_managed_clone_path(
-    source: str,
-    cache_root: str | None,
-    registry_path: str | None,
-) -> Path:
-    base = _managed_clone_path(source, cache_root, registry_path)
-    return base.with_name(f"{base.name}.rebuild-{uuid.uuid4().hex}")
-
-
-def _discard_managed_clone(
-    path: Path,
-    source: str,
-    cache_root: str | None,
-    registry_path: str | None,
-) -> None:
-    expected_base = _managed_clone_path(source, cache_root, registry_path)
-    if path.parent != expected_base.parent or (
-        path.name != expected_base.name and not path.name.startswith(f"{expected_base.name}.rebuild-")
-    ):
-        return
-    if path.is_symlink():
-        path.unlink(missing_ok=True)
-    elif path.exists():
-        shutil.rmtree(path)
-
-
 def _remote_tracking_ref(source_branch: str) -> str:
     branch_name = source_branch.removeprefix("refs/heads/")
     return f"refs/remotes/origin/{branch_name}"
@@ -442,6 +406,14 @@ def _require_safe_git_url(source: str) -> None:
         require_safe_persisted_source(source, IndexSourceType.GIT_URL.value)
     except ValueError as err:
         raise IndexSourceError(str(err)) from err
+
+
+def _source_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError as err:
+        msg = "unable to inspect the local Git source; check the repository path and permissions"
+        raise IndexSourceError(msg) from err
 
 
 def _run_git(command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:

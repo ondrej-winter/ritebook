@@ -312,6 +312,9 @@ Docker E2E. It must not silently skip Docker when Docker is unavailable.
 - [Git fixture diagnostics](../../tests/integration/test_e2e_git_diagnostics.py)
   exercise a failing Git command through the E2E helper and verify that its
   command, status, and captured diagnostic reach the test failure (AC5).
+- [Consumer import diagnostics](../../tests/integration/test_e2e_consumer_diagnostics.py)
+  use a Python environment without Ritebook to check that the import probe
+  reports the command, status, and captured diagnostic (AC5).
 - `tests/e2e/test_container_environment.py`: executable evidence for the
   non-root, controlled-state, separate-environment, no-source boundary.
 - `tests/e2e/test_cli_workflows.py`: publisher, registry, installation, and

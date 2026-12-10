@@ -233,6 +233,39 @@ def test_review_rejects_empty_directories_before_committing_or_updating_lockfile
         assert run_git(checkout, "rev-parse", "HEAD").stdout.strip() == revision
 
 
+def test_review_with_invalid_header_reports_how_to_lint_the_retained_catalog(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    root = tmp_path.resolve()
+    project = create_sync_project(root, git_repository)
+    project.sync().check_returncode()
+    header = project.target / "SKILL.md"
+    sample = "review-only body content"
+    header.write_text(f"---\nname: code-review\ndescription: 42\n---\n{sample}\n")
+    previous_lock = project.lockfile.read_bytes()
+    reviews = root / "reviews"
+    result = project.cli(
+        "skills",
+        "contribute",
+        REFERENCE,
+        "--lockfile",
+        str(project.lockfile),
+        "--file",
+        str(project.requirements),
+        "--contribution-root",
+        str(reviews),
+    )
+
+    [checkout] = reviews.glob("*/review-*")
+    assert result.returncode == 1
+    assert "ritebook skills lint --root" in result.stderr
+    assert str(checkout / "skills") in result.stderr
+    assert sample not in result.stderr
+    assert "Traceback" not in result.stderr
+    assert run_git(checkout, "branch", "--list", "ritebook/*").stdout == ""
+    assert project.lockfile.read_bytes() == previous_lock
+
+
 def test_contribution_rejects_symlinked_review_root_without_writing_through_it(
     tmp_path: Path, git_repository: GitRepositoryFactory
 ) -> None:

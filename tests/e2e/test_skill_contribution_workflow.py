@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -55,11 +55,8 @@ def test_publish_skill_change_creates_isolated_branch_and_commit(
         git_repository=git_repository,
         registry_path=registry_path,
         cache_root=cache_root,
+        lockfile=tmp_path / "separate-state" / "skills.lock" if dislocated_lock else None,
     )
-    if dislocated_lock:
-        lockfile = tmp_path / "separate-state" / "skills.lock"
-        lockfile.parent.mkdir()
-        installed = replace(installed, lockfile=installed.lockfile.rename(lockfile))
     skill_file = installed.installed_skill / "SKILL.md"
     _replace_description(
         skill_file,
@@ -318,6 +315,7 @@ def _install_contribution_skill(
     registry_path: Path,
     cache_root: Path,
     additional_skills: tuple[str, ...] = (),
+    lockfile: Path | None = None,
 ) -> InstalledContributionSkill:
     source_repository = git_repository(tmp_path / "published-index")
     fixture_skill_file = write_valid_skill(
@@ -365,7 +363,7 @@ def _install_contribution_skill(
 
     consumer = tmp_path / "consumer"
     requirements_file = consumer / "ritebook.toml"
-    lockfile = consumer / "ritebook.lock"
+    lockfile = lockfile if lockfile is not None else consumer / "ritebook.lock"
     contribution_root = tmp_path / "contributions"
     consumer.mkdir()
     requirements_file.write_text(

@@ -58,7 +58,11 @@ class PublisherIndexRegeneratorAdapter(IndexRegeneratorPort):
             with _working_directory(checkout_path):
                 self._publisher.execute(command)
         except PublishIndexValidationError as err:
-            message = "skill validation failed during index regeneration; contribution commit was not created"
+            message = (
+                "skill validation failed during index regeneration; contribution commit was not created. "
+                f"Run 'ritebook skills lint --root PATH' with the retained catalog root {checkout_path / skills_root}. "
+                "Correct the invalid installed edit, or republish and reinstall an invalid source skill, then retry."
+            )
             raise SkillContributionValidationError(message) from err
         except PublisherError as err:
             message = "index regeneration could not be completed; contribution commit was not created"

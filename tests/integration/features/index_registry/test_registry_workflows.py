@@ -174,6 +174,40 @@ def test_batch_continues_after_an_unreadable_cache_generation(
     assert before[1]["source_revision"] != after[1]["source_revision"]
 
 
+def test_batch_continues_after_unreadable_source(
+    tmp_path: Path,
+    git_repository: GitRepositoryFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path.resolve()
+    project = create_sync_project(root, git_repository, register=False)
+    flags = ["--registry-path", str(project.registry), "--cache-root", str(root / "cache")]
+    inaccessible = root / "inaccessible"
+    inaccessible.symlink_to(project.upstream.path, target_is_directory=True)
+    for alias, source in [("a-broken", inaccessible), ("z-healthy", project.upstream.path)]:
+        assert main(["indexes", "add", "--source", str(source), "--alias", alias, *flags]) == 0
+    before = json.loads(project.registry.read_bytes())["indexes"]
+    project.advance_source("New committed guide\n")
+    exists = Path.exists
+
+    def check_path(path: Path, *, follow_symlinks: bool = True) -> bool:
+        if path == inaccessible:
+            msg = "injected source permission error"
+            raise PermissionError(msg)
+        return exists(path, follow_symlinks=follow_symlinks)
+
+    capsys.readouterr()
+    monkeypatch.setattr(Path, "exists", check_path)
+    assert main(["indexes", "update", "--all", *flags]) == 1
+    output = capsys.readouterr()
+    assert "Failed to update 1 index(es): a-broken" in output.err
+    assert "Updated 1 index(es)" in output.out
+    after = json.loads(project.registry.read_bytes())["indexes"]
+    assert before[0] == after[0]
+    assert before[1]["source_revision"] != after[1]["source_revision"]
+
+
 def test_listing_holds_its_read_lock_through_cache_verification(
     tmp_path: Path, git_repository: GitRepositoryFactory
 ) -> None:

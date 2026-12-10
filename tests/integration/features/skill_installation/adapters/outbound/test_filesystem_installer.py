@@ -1,3 +1,4 @@
+import errno
 import os
 import stat
 from pathlib import Path
@@ -58,6 +59,21 @@ def test_filesystem_installer_rejects_current_working_directory_target(
 
     with pytest.raises(UnsafeInstallPathError, match="current working directory"):
         FilesystemSkillInstallerAdapter().plan_target(".")
+
+
+def test_target_planning_protects_the_directory_identified_by_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    home_location = tmp_path / "configured-home"
+    home_location.symlink_to(home, target_is_directory=True)
+    monkeypatch.setenv("HOME", str(home_location))
+
+    with pytest.raises(UnsafeInstallPathError, match="home directory"):
+        FilesystemSkillInstallerAdapter().plan_target(str(home))
+
+    assert list(home.iterdir()) == []
 
 
 def test_filesystem_installer_rejects_symlinked_target_ancestor_during_planning(
@@ -212,6 +228,29 @@ def test_filesystem_installer_stage_failure_removes_partial_candidate(
 
     assert target_parent.is_dir()
     assert list(target_parent.iterdir()) == []
+
+
+def test_stage_allocation_translates_storage_error_without_leaving_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository = repository_with_skill(tmp_path)
+    parent = tmp_path / "targets"
+    parent.mkdir()
+    target = parent / "code-review"
+    adapter = FilesystemSkillInstallerAdapter()
+
+    def fail_allocation(*_args: object, **_kwargs: object) -> None:
+        raise OSError(errno.ENOSPC, "injected storage error")
+
+    monkeypatch.setattr(os, "mkdir", fail_allocation)
+    with pytest.raises(InstallationPersistenceError, match=r"stage replacement.*code-review"):
+        adapter.stage(
+            source=resolved_source(repository),
+            skill=installable_skill(),
+            target=adapter.plan_target(str(target)),
+        )
+
+    assert list(parent.iterdir()) == []
 
 
 def test_filesystem_installer_stage_failure_reports_retained_partial_candidate(

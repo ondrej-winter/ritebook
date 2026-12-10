@@ -15,9 +15,12 @@ from typing import IO, TYPE_CHECKING, Protocol, cast
 from ritebook.features.skill_installation.adapters.outbound.safe_filesystem import (
     absolute_path,
     entry_metadata,
+    installation_backup_path,
     open_verified_directory,
+    paths_overlap,
     rename_entry,
     require_directory_identity,
+    require_unprotected_install_target,
     same_directory,
     sync_directory_descriptor,
 )
@@ -162,10 +165,7 @@ class FilesystemInstallationTransaction:
         """Replace or create a target while retaining its prior tree for rollback."""
         staged = absolute_path(Path(staged_path))
         target = _require_safe_mutation_target(Path(target_path))
-        for reserved in (self._lock_path, self._journal_path, self._ownership_path, self._transaction_root.parent):
-            if reserved is not None and (reserved.is_relative_to(target) or target.is_relative_to(reserved)):
-                msg = "installation target overlaps the installer's state"
-                raise UnsafeInstallPathError(msg)
+        self._require_disjoint_from_state(target)
         with (
             open_verified_directory(
                 target.parent,
@@ -181,7 +181,7 @@ class FilesystemInstallationTransaction:
             proof = _capture_evidence(target_parent_fd, target, staged_parent_fd, staged, expected_digest)
             exists = proof.prior is not None
 
-            backup = target.parent / (f".{target.name}.ritebook-{self._transaction_id}.previous")
+            backup = installation_backup_path(target, self._transaction_id)
             if entry_metadata(target_parent_fd, backup.name) is not None:
                 msg = "installation backup already exists; inspect it before retrying"
                 raise InstallationPersistenceError(msg)
@@ -199,6 +199,7 @@ class FilesystemInstallationTransaction:
             self._evidence_count += 1
             require_directory_identity(target.parent, target_parent_fd)
             require_directory_identity(staged.parent, staged_parent_fd)
+            self._require_disjoint_from_state(target)
             if (
                 inspect_tree(target_parent_fd, target) != proof.prior
                 or inspect_tree(staged_parent_fd, staged) != proof.candidate
@@ -231,6 +232,12 @@ class FilesystemInstallationTransaction:
             except OSError as err:
                 msg = f"unable to replace installation target: {target}"
                 raise InstallationPersistenceError(msg) from err
+
+    def _require_disjoint_from_state(self, target: Path) -> None:
+        for reserved in (self._lock_path, self._journal_path, self._ownership_path, self._transaction_root.parent):
+            if reserved is not None and paths_overlap(target, reserved):
+                msg = "installation target overlaps the installer's state"
+                raise UnsafeInstallPathError(msg)
 
     def commit_state(self, files: tuple[GeneratedStateFile, ...]) -> None:
         """Commit all generated-state candidates or restore all prior state."""
@@ -537,9 +544,7 @@ def _remove_state_backups(root: Path, state_files: list[dict[str, object]], evid
 
 def _require_safe_mutation_target(target: Path) -> Path:
     absolute = absolute_path(target)
-    if absolute == Path(absolute.anchor):
-        msg = f"target {target} resolves to filesystem root"
-        raise UnsafeInstallPathError(msg)
+    require_unprotected_install_target(absolute)
     return absolute
 
 

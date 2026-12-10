@@ -13,6 +13,7 @@ from ritebook.features.skill_installation.adapters.outbound.filesystem_installer
 from ritebook.features.skill_installation.adapters.outbound.safe_filesystem import (
     absolute_path,
     entry_metadata,
+    installation_backup_path,
     open_verified_directory,
     remove_entry,
     rename_entry,
@@ -115,13 +116,13 @@ def _revalidate_target(target: Path, parent_fd: int, expected: str | None) -> No
 
 
 def _place_tree(staged: Path, staged_fd: int, target: Path, target_fd: int, *, had_prior: bool) -> None:
-    backup = target.with_name(f".{target.name}.ritebook-{secrets.token_hex(16)}.previous")
+    backup = installation_backup_path(target, secrets.token_hex(16))
     moved_prior = False
     placed = False
     placement_synced = False
     try:
         if had_prior:
-            rename_entry(target_fd, target.name, target_fd, backup.name)
+            _move_to_backup(target, backup, target_fd)
             moved_prior = True
             sync_directory_descriptor(target_fd)
         rename_entry(staged_fd, staged.name, target_fd, target.name)
@@ -154,6 +155,13 @@ def _place_tree(staged: Path, staged_fd: int, target: Path, target_fd: int, *, h
         except (OSError, UnsafeInstallPathError) as err:
             msg = f"unable to clean up prior tree after placing {target}. Inspect {backup}"
             raise InstallationPersistenceError(msg) from err
+
+
+def _move_to_backup(target: Path, backup: Path, parent_fd: int) -> None:
+    if entry_metadata(parent_fd, backup.name) is not None:
+        msg = f"installation backup already exists; inspect {backup} before retrying"
+        raise InstallationPersistenceError(msg)
+    rename_entry(parent_fd, target.name, parent_fd, backup.name)
 
 
 def _remove_backup(backup: Path, parent_fd: int) -> None:

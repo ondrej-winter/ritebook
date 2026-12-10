@@ -1037,6 +1037,9 @@ class _Installer:
             canonical_target=str(Path(target).resolve(strict=False)),
         )
 
+    def matching_target_paths(self, target: PlannedInstallTarget, _recorded_paths: tuple[str, ...]) -> frozenset[str]:
+        return frozenset({target.canonical_target})
+
     def inspect_target(self, target: PlannedInstallTarget, *, recorded_digest: str | None = None) -> TargetInspection:
         result = self.inspections[target.canonical_target]
         return replace(

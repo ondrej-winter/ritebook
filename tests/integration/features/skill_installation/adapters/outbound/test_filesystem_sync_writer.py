@@ -2,9 +2,11 @@ import errno
 import os
 import stat
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
+from ritebook.cli import main
 from ritebook.features.skill_installation.adapters.outbound.filesystem_sync_writer import (
     FilesystemSyncWriterAdapter,
 )
@@ -14,6 +16,8 @@ from ritebook.features.skill_installation.adapters.outbound.filesystem_sync_writ
 from ritebook.features.skill_installation.adapters.outbound.tree_digest import canonical_tree_digest
 from ritebook.features.skill_installation.application.dtos import GeneratedStateFile
 from ritebook.features.skill_installation.application.errors import InstallationPersistenceError, UnsafeInstallPathError
+from tests.integration.conftest import GitRepositoryFactory, valid_skill_content
+from tests.integration.sync_support import REFERENCE, create_sync_project
 
 
 def test_sync_writer_replaces_one_tree_without_bookkeeping(tmp_path: Path) -> None:
@@ -23,6 +27,67 @@ def test_sync_writer_replaces_one_tree_without_bookkeeping(tmp_path: Path) -> No
     writer.replace_tree(staged_path=str(staged), target_path=str(target), expected_digest=canonical_tree_digest(target))
     assert (target / "SKILL.md").read_text() == "new"
     assert set(tmp_path.iterdir()) == {target}
+
+
+def test_sync_installs_and_updates_a_target_at_the_filesystem_name_limit(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    project = create_sync_project(tmp_path, git_repository)
+    name = "a" * os.pathconf(project.consumer, "PC_NAME_MAX")
+    target = project.consumer / name
+    project.requirements.write_text(f'[[skills]]\nname = "{REFERENCE}"\ntarget_path = "{name}"\n')
+
+    result = project.sync()
+    assert result.returncode == 0, result.stderr
+    assert (target / "guide.md").read_text() == "original verified guide\n"
+
+    project.advance_source("new verified guide\n")
+    result = project.sync()
+    assert result.returncode == 0, result.stderr
+    assert (target / "guide.md").read_text() == "new verified guide\n"
+    assert set(project.consumer.iterdir()) == {target, project.requirements, project.lockfile.parent}
+
+
+def test_sync_reports_storage_failure_after_an_earlier_target_was_installed(
+    tmp_path: Path, git_repository: GitRepositoryFactory, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = create_sync_project(tmp_path, git_repository)
+    extra = project.upstream.path / "skills" / "write-docs"
+    extra.mkdir()
+    (extra / "SKILL.md").write_text(valid_skill_content("write-docs", "Writes docs."))
+    published = project.cli(
+        "indexes", "publish", "--skills-root", "skills", "--name", "company-skills", cwd=project.upstream.path
+    )
+    assert published.returncode == 0, published.stderr
+    project.upstream.commit_all("Publish second skill")
+    project.requirements.write_text(
+        f'[[skills]]\nname = "{REFERENCE}"\ntarget_path = "first"\n'
+        '[[skills]]\nname = "company-skills/write-docs"\ntarget_path = "second"\n'
+    )
+    original_mkdir = os.mkdir
+    stage_dirs = 0
+
+    def fail_second_stage(path: str | os.PathLike[str], mode: int = 0o777, *, dir_fd: int | None = None) -> None:
+        nonlocal stage_dirs
+        if dir_fd is not None and ".ritebook-stage-" in Path(path).name:
+            stage_dirs += 1
+            if stage_dirs == 2:
+                raise OSError(errno.ENOSPC, "injected storage error")
+        original_mkdir(path, mode, dir_fd=dir_fd)
+
+    with patch.dict(os.environ, project.environment), patch.object(os, "mkdir", fail_second_stage):
+        status = main(project.sync_arguments())
+
+    diagnostic = capsys.readouterr().err
+    assert status == 1
+    assert "unable to stage replacement" in diagnostic
+    assert "second" in diagnostic
+    assert "sync may have partially completed" in diagnostic
+    assert "Inspect targets and the lockfile" in diagnostic
+    assert "Traceback" not in diagnostic
+    assert (project.consumer / "first" / "SKILL.md").is_file()
+    assert not (project.consumer / "second").exists()
+    assert not project.lockfile.exists()
 
 
 def test_sync_writer_rejects_changed_target(tmp_path: Path) -> None:

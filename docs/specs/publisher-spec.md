@@ -63,7 +63,8 @@ maintainer-controlled skills repository.
   zero for a valid empty catalog.
 - Publisher domain construction applies the shared schema-v1 portable path, text,
   timestamp, skill-entry coherence, and entry-count bound before serialization.
-  The writer checks the serialized byte bound before creating output.
+  The writer checks the serialized byte bound before creating output. A catalog
+  over that bound reports the size limit and how to reduce the catalog.
 - Missing or unreadable skills roots must produce clear user-facing errors at
   the adapter boundary.
 - Catalog-structure failures must identify the offending path and whether it is

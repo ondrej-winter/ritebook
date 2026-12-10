@@ -3,7 +3,7 @@
 ## Status
 
 - State: Active
-- Revision: 2.9
+- Revision: 2.10
 - Acceptance basis: Existing registry, cache, and explicit recovery contract;
   maintainer-confirmed checkout-driven sync, refresh policy, and deferred
   binding activation for sync conflict checks.
@@ -165,6 +165,9 @@ Requirements:
   writer cannot discard a selected generation before it has been read.
 - Do not invoke Git, inspect publisher directories, read
   `SKILL.md`, mutate the registry/cache, or repair provenance.
+- An absent registry with no lock sidecar returns an empty snapshot without
+  creating directories or a lock. Existing snapshots use their registry's
+  lock sidecar; one may be initialized for an existing registry without a lock.
 - List all indexes in deterministic local-alias order and skills in catalog-path
   order. Duplicate names at distinct paths remain valid.
 - Treat `--index` as a local-alias filter. Unknown aliases fail clearly.
@@ -340,6 +343,9 @@ Registry provenance follows the
 - Registry snapshots use a shared POSIX lock; add, update, recovery, and cleanup
   use an exclusive lock. Acquisition is bounded and reports a busy error when
   another operation holds the lock beyond the timeout.
+- Use the same canonical registry path for locking, replacement, and cache
+  identity. Resolve path aliases and keep the on-disk spelling when the selected
+  filesystem treats multiple spellings as the same entry.
 - Standalone registry write transactions span reading the registry, preparing
   Git and cache candidates, committing metadata, and cleanup. Sync does not
   commit a candidate until R11 permits activation, which uses the same locking
@@ -349,6 +355,14 @@ Registry provenance follows the
   `<cache-root>/registries/<registry-id>/`, where `<registry-id>` is the SHA-256
   hex of the canonical registry path. Sharing a cache root does not grant a
   registry ownership of another registry's namespace.
+- Verify the expected registry namespace and artifact identity before mutating
+  managed state. Index generation writes and cleanup use directory descriptors
+  without following symlinks. Use only a standalone managed clone at its
+  generated path for Git URL updates or exact-object retrieval. A registered
+  absolute cache-root override stays usable when a later update omits that
+  override, provided the recorded clone still satisfies those ownership checks.
+  Registry locks coordinate Ritebook operations; they do not coordinate
+  unrelated processes changing paths or Git metadata during a Git command.
 - The registry replacement remains the commit point. Source or cache cleanup
   failures do not reverse a committed binding.
 
@@ -357,8 +371,12 @@ Registry provenance follows the
 - Cached indexes use content-addressed generations. Ordinary writes treat an
   existing digest path as immutable and verify its exact bytes. Explicit
   `indexes update --force` atomically rewrites that path with validated bytes
-  even when the digest is unchanged, so local corruption is repaired. The
-  directory name is the lowercase SHA-256 hex from `index_digest`.
+  even when the digest is unchanged, so local corruption is repaired. Declared
+  project aliases have no standalone update command: after R11 permits candidate
+  activation, normal sync may perform the same repair using the freshly verified
+  bytes for that project binding. This exception does not apply to undeclared
+  global aliases or `--skip-index-refresh`. The directory name is the lowercase
+  SHA-256 hex from `index_digest`.
 - Every cached read receives the registered digest, reads bytes, verifies the
   digest, and only then runs strict JSON and semantic validation.
 - `indexes add --force` and `indexes update` preserve the current registry's
@@ -596,12 +614,12 @@ Failed to update 1 index(es): platform-skills
 | AC4 | R3 | List all or one cached index, with and without descriptions, while sources are offline. | Verified cached skills render in deterministic tree order; unknown aliases fail; descriptions are opt-in; empty results print `No skills found`; no Git or raw `SKILL.md` reads occur. | List-skills application, cached-reader, and CLI tests. |
 | AC5 | R4, R6 | Update one or all indexes, with and without `--force`, and inject failures before and after registry replacement. | Successful updates atomically replace the binding. Force uses fresh managed clones and repairs same-digest cache bytes. Before replacement, failures preserve the previous binding. After replacement, directory synchronization failure reports uncertainty and retains both bindings' generations and clones. Superseded clones remain while another alias references them. `--all` continues and reports failures with a non-zero status. | Update-index application, CLI, cache, Git-adapter, integration, and E2E tests. |
 | AC6 | R5 | Add, update, or read publisher schema-v1 metadata. | The complete shared catalog contract is validated, publisher `index.name` is preserved, and local alias selection remains consumer-owned. | Publisher metadata and JSON-reader tests. |
-| AC7 | R6 | Write a candidate cache generation and registry replacement, including simulated failures, forced repair, and concurrent readers. | Cache generations remain content-addressed and immutable during ordinary writes; explicit force repair may replace damaged bytes with validated bytes at the same digest path; the synchronized registry file is the atomic commit record; failed candidates do not invalidate referenced state. | Filesystem registry and index-cache tests. |
+| AC7 | R6 | Write a candidate cache generation and registry replacement, including simulated failures, forced repair, declared-project sync repair, and concurrent readers. | Ordinary writes keep generations immutable. Force update and normal activation of a freshly verified declared-project binding may replace damaged bytes at the same digest path. The synchronized registry is the atomic commit record; failed candidates do not invalidate referenced state. | Filesystem registry, index-cache, and sync catalog integration tests. |
 | AC8 | R7 | Register duplicate published names or skill names at distinct aliases or paths. | Distinct local aliases and catalog paths remain valid; only duplicate local aliases require refusal or explicit replacement. | Application and reader duplicate tests. |
 | AC9 | R8 | Use Git URL and local repository sources, including dirty, missing, detached, unavailable, or credential-bearing cases. | Ritebook uses committed objects without mutating user repositories, rejects unsafe or unavailable state, and never infers required provenance from mutable refs. | Git-source adapter tests. |
 | AC10 | R9 | Invoke the documented registry and skill-list commands with default and overridden paths; try update with a positional alias, `--all`, both, or neither. | Commands use the selected paths. Update accepts exactly one target mode. Success reports the documented counts or empty result, and errors are actionable without exposing credentials or raw input. | CLI parser and adapter tests. |
 | AC12 | R4, R6 | Force-update a schema-v1 registry, including partial failure and retry. | Saved aliases and safe sources rebuild into validated schema-v2 bindings; failed registrations remain saved; legacy paths stay untouched; ordinary reads remain strict. | Recovery integration, filesystem boundary, and installed-wheel Docker E2E tests. |
-| AC13 | R6 | Hold a registry writer lock, then attempt another snapshot; derive cache paths for two registries sharing one alias and cache root. | The competing read fails busy after its bounded timeout; each registry receives a distinct cache namespace derived from its canonical path. | Filesystem registry lock tests and adapter-level cache-path checks. |
+| AC13 | R6 | Hold a registry writer lock, then attempt another snapshot. Use a registry through equivalent paths and compare its cache paths with those of a separate registry sharing the same alias and cache root. | The competing read fails busy after its bounded timeout. Equivalent paths share the registry and cache identity; distinct registries keep separate cache namespaces. | Filesystem registry lock tests and adapter-level cache-path checks. |
 | AC14 | R10, R11 | Resolve a declared alias in two checkouts with no global registration. Inspect global listings and the checkout trees, then remove a declaration and try to resolve again. | Each checkout obtains its own verified binding; no global alias or checkout bookkeeping is created. The removed declaration's cached binding is not used as a fallback. | Registry-port and local-Git/filesystem integration checks. |
 | AC15 | R10 | Try a conflicting global locator in normal and skip-refresh sync, with and without force. Then try a matching global locator. | A mismatch fails before fetching any catalog or changing either binding and reports the alias and remediation. A match does not override project branch selection or mutate the global registration. | Boundary and local-Git integration checks with recorded Git calls and registry snapshots. |
 | AC16 | R10, R11 | In separate runs, supply invalid declarations, include a valid unused declaration, refresh a named or default branch, change the remote default, and make the selected branch unavailable. | Invalid declarations fail before Git; unused sources are not contacted. An explicit branch wins over the default. An omitted branch follows the remote default on each normal refresh. Failure does not switch branches or advance a previous binding. | Declaration validation and local-Git integration checks. |
@@ -618,8 +636,9 @@ None.
 
 ## Revision and Handoff Notes
 
-Revision `2.9` defines the outcome when a registry replacement becomes visible
-but its durability cannot be confirmed. Verify directory synchronization for the
+Revision `2.10` applies one canonical registry identity to cache and lock
+operations, and records the existing narrow declared-project repair exception.
+Verify directory synchronization for the
 managed clone, cached generation, and registry, and retention of both bindings
 on a post-replacement failure. The installation spec owns the
 [requirements-file syntax](skill-installation-spec.md#r2--requirements-and-portable-target-identity)

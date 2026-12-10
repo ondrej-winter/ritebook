@@ -101,8 +101,8 @@ def _write_and_sync(staged_file: BinaryIO, content: bytes) -> None:
 
 def _require_bounded_payload(content: bytes) -> None:
     if len(content) > MAX_STRICT_JSON_INPUT_BYTES:
-        msg = "Serialized schema-v1 index exceeds the 16 MiB size limit."
-        raise ValueError(msg)
+        msg = "Serialized schema-v1 index exceeds the 16 MiB size limit; publish fewer skills or shorten descriptions."
+        raise PublishIndexWriteError(msg)
 
 
 def _catalog_to_json(catalog: SkillCatalog) -> dict[str, Any]:

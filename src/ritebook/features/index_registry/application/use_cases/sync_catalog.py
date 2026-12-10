@@ -168,7 +168,7 @@ class SyncCatalogs:
             if entry.cached_index_path != expected_cache_path:
                 raise IndexRegistryError(_reuse_guidance(binding))
         try:
-            self._git.verify_bound_commit(entry, project_registry_path=project_path)
+            self._git.verify_bound_commit(entry, registry_path=binding.path, project_scoped=project_path is not None)
         except IndexRegistryError as err:
             msg = f"{binding.alias}: {err}; {_reuse_guidance(binding)}"
             raise IndexRegistryError(msg) from err

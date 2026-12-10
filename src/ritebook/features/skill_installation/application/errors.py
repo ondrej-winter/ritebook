@@ -87,6 +87,10 @@ class InstallationPersistenceError(SkillInstallationError):
     """Raised when generated installation state cannot be persisted."""
 
 
+class LockfileManifestMismatchError(SkillInstallationError):
+    """Reject mismatched sync inputs before any catalog or target changes."""
+
+
 class LockfileReconciliationError(InstallationPersistenceError):
     """Report which side of the lockfile replacement boundary failed."""
 

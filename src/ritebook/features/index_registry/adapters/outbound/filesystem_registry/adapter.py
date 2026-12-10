@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import tempfile
 import time
 from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
+from ritebook.features.index_registry.adapters.outbound.cache_paths import (
+    REGISTRY_LOCK_SUFFIX,
+    canonical_registry_path,
+)
 from ritebook.features.index_registry.adapters.outbound.durable_directories import (
     ensure_durable_directory,
     sync_directory,
@@ -31,7 +36,6 @@ from ritebook.shared_kernel.strict_json import StrictJsonError, decode_strict_js
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-DEFAULT_REGISTRY_PATH = "~/.config/ritebook/indexes.json"
 SCHEMA_VERSION = 2
 ROOT_FIELDS = frozenset({"schema_version", "indexes"})
 ENTRY_FIELDS = frozenset(
@@ -105,6 +109,7 @@ class FilesystemIndexRegistry:
             timeout_seconds=self._lock_timeout_seconds,
         )
         try:
+            path = _registry_path(str(path))
             _confirm_registry_directory(path)
             payload = _load_payload(path, allow_legacy=True)
             if payload["schema_version"] == 1:
@@ -132,12 +137,18 @@ class FilesystemIndexRegistry:
         exclusive: bool,
     ) -> Generator[_FilesystemIndexRegistryTransaction]:
         path = _registry_path(registry_path)
+        if not exclusive and _registry_and_lock_absent(path):
+            # A writer creates the lock before the registry. A snapshot of
+            # absence cannot refer to a cache generation a writer might remove.
+            yield _FilesystemIndexRegistryTransaction(path=path, entries={})
+            return
         lock = _acquire_lock(
             _lock_path(path),
             exclusive=exclusive,
             timeout_seconds=self._lock_timeout_seconds,
         )
         try:
+            path = _registry_path(str(path))
             if exclusive:
                 _confirm_registry_directory(path)
             yield _FilesystemIndexRegistryTransaction(
@@ -238,11 +249,23 @@ class _LegacyRegistryTransaction:
 
 
 def _registry_path(registry_path: str | None) -> Path:
-    return Path(registry_path or DEFAULT_REGISTRY_PATH).expanduser()
+    try:
+        return canonical_registry_path(registry_path)
+    except (OSError, RuntimeError) as err:
+        msg = "unable to resolve the selected index registry path"
+        raise IndexRegistryPersistenceError(msg) from err
 
 
 def _lock_path(registry_path: Path) -> Path:
-    return registry_path.with_name(f"{registry_path.name}.lock")
+    return registry_path.with_name(registry_path.name + REGISTRY_LOCK_SUFFIX)
+
+
+def _registry_and_lock_absent(path: Path) -> bool:
+    try:
+        return not _lock_path(path).exists(follow_symlinks=False) and not path.exists(follow_symlinks=False)
+    except OSError as err:
+        msg = f"unable to inspect the index registry: {path}"
+        raise IndexRegistryPersistenceError(msg) from err
 
 
 def _confirm_registry_directory(path: Path) -> None:
@@ -265,9 +288,9 @@ def _acquire_lock(
         msg = "index registry locking is unavailable on this platform"
         raise IndexRegistryPersistenceError(msg)
     try:
-        if exclusive or not path.parent.is_dir():
+        if exclusive:
             ensure_durable_directory(path.parent)
-        lock = path.open("a+", encoding="utf-8")
+        lock = _open_lock_file(path, exclusive=exclusive)
     except OSError as err:
         msg = f"index registry lock cannot be opened: {path}"
         raise IndexRegistryPersistenceError(msg) from err
@@ -291,6 +314,28 @@ def _acquire_lock(
             return lock
 
 
+def _open_lock_file(path: Path, *, exclusive: bool) -> IO[str]:
+    flags = os.O_NOFOLLOW | os.O_NONBLOCK
+    descriptor = None
+    if not exclusive:
+        with suppress(FileNotFoundError):
+            descriptor = os.open(path, os.O_RDONLY | flags)
+    if descriptor is None:
+        descriptor = os.open(path, os.O_RDWR | os.O_CREAT | flags, 0o600)
+    try:
+        _require_regular_lock(descriptor)
+        return os.fdopen(descriptor, encoding="utf-8")
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def _require_regular_lock(descriptor: int) -> None:
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        msg = "registry lock must be a regular file"
+        raise OSError(msg)
+
+
 def _release_lock(lock: IO[str]) -> None:
     try:
         if fcntl is not None:
@@ -304,10 +349,10 @@ def _load_entries(path: Path) -> dict[str, RegisteredIndex]:
 
 
 def _load_payload(path: Path, *, allow_legacy: bool = False) -> dict[str, Any]:
-    if not path.exists():
-        return {"schema_version": SCHEMA_VERSION, "indexes": []}
     try:
         payload = decode_strict_json(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"schema_version": SCHEMA_VERSION, "indexes": []}
     except (OSError, UnicodeDecodeError, StrictJsonError) as err:
         msg = f"unable to read index registry: {path}"
         raise IndexRegistryPersistenceError(msg) from err
@@ -387,9 +432,13 @@ def _write_payload(path: Path, payload: dict[str, object]) -> None:
 
 
 def _remove_abandoned_temporary_files(path: Path) -> None:
-    pattern = f".{path.name}.*.tmp"
-    for temporary_path in path.parent.glob(pattern):
-        temporary_path.unlink(missing_ok=True)
+    prefix = f".{path.name}."
+    with suppress(OSError):
+        for temporary_path in path.parent.iterdir():
+            if temporary_path.name.startswith(prefix) and temporary_path.name.endswith(".tmp"):
+                with suppress(OSError):
+                    if temporary_path.is_file(follow_symlinks=False):
+                        temporary_path.unlink(missing_ok=True)
 
 
 def _entry_from_json(payload: object) -> RegisteredIndex:

@@ -3,14 +3,15 @@
 ## Status
 
 - State: Active
-- Revision: 2.12
+- Revision: 2.13
 - Acceptance basis: Existing local Git contribution contract and the confirmed
   contribution audit decisions on selection, branch targeting, review conflicts,
   and closing already-landed edits; installation audit decisions on manifest
   selection and lockfile failure reporting, and the maintainer request for
-  personal skill sync.
+  personal skill sync; maintainer-confirmed review workspace protection for
+  unmanaged sync targets.
 - Accepted by / on: Ritebook maintainer / 2026-12-09 (contribution and installation
-  audits and personal skill sync).
+  audits and personal skill sync) and 2026-12-10 (unmanaged-target protection).
 - Owner: Ritebook maintainers
 - Last reviewed: 2026-12-10
 - Implementation state: Implemented
@@ -107,6 +108,8 @@ uv run ritebook skills contribute platform-skills/code-review \
   and state whether the lockfile update succeeded. If no review was needed:
   `Already upstream on stable: platform-skills/code-review; updated ritebook.lock. No contribution created.`
 - Errors identify the affected selection or phase and give actionable guidance.
+  When regeneration fails validation, identify the retained catalog root and how
+  to lint it without printing raw skill content or publisher diagnostics.
   If a complete review commit exists despite a later lockfile failure, report it
   separately from the failed update (R7).
 
@@ -129,9 +132,12 @@ uv run ritebook skills contribute platform-skills/code-review \
   symlinked root `ritebook-index.json` before reading it or invoking the
   publisher. Do not write through links or replace unowned paths.
 - Check the proposed review directory before creating it. Keep the review
-  namespace disjoint from current desired installed targets and outside source
-  repositories, managed clones, and existing reviews. A separate directory in
-  an unrelated consumer checkout remains a valid `--contribution-root`.
+  namespace disjoint from current desired installed targets and from portable
+  targets recorded in `unmanaged-target` lockfile issues. These issues protect
+  paths but do not establish ownership or make a skill eligible for contribution.
+  Keep the namespace outside source repositories, managed clones, and existing
+  reviews. A separate directory in an unrelated consumer checkout remains a
+  valid `--contribution-root`.
 
 ### R4 — Upstream comparison behavior
 
@@ -157,7 +163,9 @@ including entry types, paths, executable bits, and exact file bytes.
 - Use a `ritebook/` branch and a UTC timestamp. Preserve the single-skill
   `ritebook/<skill-path-with-dashes>-<YYYYMMDDHHMMSS>` form when it is available;
   use a safe group slug for grouped selections and avoid collisions without
-  overwriting review work. Collected skill paths use dashes in the branch slug.
+  overwriting review work. Within a shared source review namespace, overlapping
+  preparations and branches stored by Git in packed refs must not reuse a
+  prior review branch name. Collected skill paths use dashes in the branch slug.
 - The generated commit message must be clear and imperative.
 - Before committing, run the [linter's validation](skill-linter-spec.md#r4--validated-publication-snapshot)
   and regenerate `ritebook-index.json` from that exact successful snapshot
@@ -276,13 +284,14 @@ register the index from a Git URL and reinstall to regenerate `ritebook.lock`.
 | ID | Requirement | Conditions and action | Expected observable result | Verification method |
 | --- | --- | --- | --- | --- |
 | AC1 | R1, R6 | Edit three skills. Contribute two exact references, including a collection child. Repeat with a duplicate, a collection selector, a missing entry or target, and a different source, branch, or baseline. | Only the two selected edits go into one proposal; the third stays untouched. Invalid or incompatible selections produce no review commit or lockfile update. | Application, lockfile-reader, and installed-wheel CLI tests. |
-| AC2 | R2 | Invoke the single-reference and grouped forms with applicable path overrides. Include unchanged, already-upstream, and ready-for-review results. | Output distinguishes the outcomes, names the recorded review target, identifies the local review artifacts when present, and gives shell-safe guidance. No push, PR/MR, explicit-base, or multi-contribution command is exposed. | CLI parser and adapter tests. |
-| AC3 | R3 | Prepare two contributions in separate invocations, including a repeated selection with a prior checkout that has uncommitted changes. Try an unowned destination, a symlink ancestor, and a symlinked index. | The proposals coexist. Earlier branches, checkouts, and edits remain intact; unowned paths and unsafe links are not replaced or written through. Source repositories and registry caches are unchanged. | Local Git and filesystem integration tests. |
+| AC2 | R2 | Invoke the single-reference and grouped forms with applicable path overrides. Include unchanged, already-upstream, ready-for-review, and publication validation failure results. | Output distinguishes the outcomes, names the recorded review target when applicable, identifies the local review artifacts when present, and gives shell-safe guidance. Validation failure provides the retained catalog root and lint guidance without exposing raw validation content. No push, PR/MR, explicit-base, or multi-contribution command is exposed. | CLI parser, adapter, and source-CLI workflow tests. |
+| AC3 | R3 | Prepare two contributions in separate invocations, including a repeated selection with a prior checkout that has uncommitted changes. Try a destination inside an unmanaged target recorded only as a lockfile issue, a symlink ancestor, and a symlinked index. | The proposals coexist. Earlier branches, checkouts, and edits remain intact. Issue-only targets and unsafe links are not written through; issues do not establish contribution eligibility. Source repositories and registry caches are unchanged. | Lockfile-reader, local Git, and filesystem integration tests. |
 | AC4 | R3, R4, R6 | Install from a non-default branch; advance it with overlapping upstream edits and change the remote default. Repeat with an unchanged installed tree, an unavailable recorded branch or commit, and a locked digest mismatch. | The review commit starts at the lockfile commit and targets the recorded branch; the diff contains the local proposal, not a reversion of upstream work. Git can surface overlap when comparing the proposal with the target. An unchanged tree is a no-op; unavailable or unverifiable provenance produces no review commit or lockfile update. | Local Git history, merge, and application tests. |
 | AC5 | R1, R5 | Prepare a group with valid local edits and an already-upstream skill; then inject validation, index-writing, or commit failures. | One normal commit on a `ritebook/` branch contains only the reviewable edits and regenerated index. One validation snapshot supplies the index without a second discovery or parse. Failed preparation produces no commit or lockfile update. No case pushes. | Validation, publisher-boundary, and local Git tests. |
 | AC6 | R2, R6 | Contribute using the standard layout without path flags. Then sync with the manifest and lockfile in separate locations and contribute from a third directory, first with only the ambiguous `--lockfile`, then with `--file` too. Include decoy targets in the invocation and lockfile directories. Also try a mismatched target ID, legacy or malformed state, and issue-only, undesired, or machine-local sources. | The standard case needs no flags. Ambiguity produces `--file` guidance before inspecting an installed tree. With the manifest supplied, only the correct requirements-relative target and its exact qualified entry are used; decoys are ignored. Unsafe or unsupported inputs fail without exposing raw state or local source paths. Selector depth is applied only to the catalog selector. | Lockfile-reader, local filesystem, and installed-wheel CLI tests. |
 | AC8 | R4, R7 | Select an edited tree that exactly matches the verified upstream skill. Repeat with a mixed group, a mode-only difference, and lockfile failures before and after replacement once a review commit exists. | The exact match updates only the selected entry as required by [Skill Installation AC19](skill-installation-spec.md#acceptance-checks), leaves installed files untouched, and creates no review branch or commit by itself. In a mixed group, only edits still needing review appear in the commit. A mode-only difference is not a match. Both failures retain and identify the review commit and checkout, exit nonzero, and distinguish unchanged prior bytes from possible replacement with unconfirmed durability. | Local Git, lockfile fault-injection, and installed-wheel CLI tests. |
 | AC9 | R2, R6 | Edit a personal skill and contribute using the personal lockfile from another working directory. Repeat for a reference with multiple eligible copies or a mismatched manifest. | The unique match prepares an edit from home. Ambiguous selections and mismatched scope fail before review work. | Local-Git CLI integration. |
+| AC10 | R5 | Prepare different reviews at the same UTC second in a shared source review namespace, first with a prior packed branch and then with concurrent preparations. | The first review keeps the conventional timestamp name. All proposals use distinct branch names and push destinations without altering existing branches. | Local Git branch-allocation integration tests. |
 
 ## Assumptions
 
@@ -294,7 +303,8 @@ None.
 
 ## Revision and Handoff Notes
 
-Revision `2.12` specifies which directories may hold review workspaces and
+Revision `2.13` includes unmanaged sync targets in review-workspace protection.
+The contract specifies which directories may hold review workspaces and
 requires regenerated catalog entries to describe the committed bytes of
 unchanged skills. [Installation R4](skill-installation-spec.md#r4--canonical-installed-tree-digest)
 owns digest compatibility for historical baselines. The operating guide is in
@@ -319,6 +329,7 @@ selection, Git review preparation, and the publisher and installation bridges.
 | AC6 | [Schema-v3 selection tests](../../tests/integration/features/skill_contribution/adapters/outbound/test_json_lockfile_reader.py) cover exact references, manifest resolution, and portable target identity. |
 | AC8 | [Installed-wheel workflows](../../tests/e2e/test_skill_contribution_workflow.py) exercise mixed review and landed results; [contribution orchestration tests](../../tests/unit/features/skill_contribution/) and [lockfile write tests](../../tests/integration/features/skill_installation/test_landed_reconciliation.py) cover persistence failure and retained review results. |
 | AC9 | [Personal sync integration tests](../../tests/integration/test_user_skill_sync.py) exercise home-relative contribution selection. |
+| AC10 | [Branch-allocation integration tests](../../tests/integration/features/skill_contribution/test_review_branch_allocation.py) verify packed and concurrently created Git refs. |
 | AC3, AC5 | [Review workspace and catalog tests](../../tests/integration/features/skill_contribution/test_review_inputs_and_paths.py) exercise protected destinations and a separate consumer-repository override. Both these tests and the [installed-wheel grouped review](../../tests/e2e/test_skill_contribution_workflow.py) install an untouched skill with checkout attributes from the completed proposal. |
 
 #### Commands and validation

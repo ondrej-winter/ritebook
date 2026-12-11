@@ -173,7 +173,7 @@ def git_repository() -> GitRepositoryFactory:
 
     def create(path: Path) -> GitRepository:
         path.mkdir(parents=True, exist_ok=True)
-        run_git(path, "init")
+        run_git(path, "init", "--initial-branch=master")
         run_git(path, "config", "user.name", "Ritebook E2E")
         run_git(path, "config", "user.email", "ritebook-e2e@example.invalid")
         return GitRepository(path=path)

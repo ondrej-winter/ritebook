@@ -25,8 +25,9 @@ from ritebook.features.index_registry.application.dtos import (
     IndexSourceType,
     PreparedIndexSource,
 )
+from ritebook.features.index_registry.application.dtos.source_locator import require_registered_git_url
 from ritebook.features.index_registry.application.errors import IndexSourceError
-from ritebook.shared_kernel import require_canonical_git_branch, require_safe_persisted_source
+from ritebook.shared_kernel import require_canonical_git_branch
 from ritebook.shared_kernel.git_sources import require_portable_git_url
 
 if TYPE_CHECKING:
@@ -400,7 +401,7 @@ def _remote_tracking_ref(source_branch: str) -> str:
 
 def _require_safe_git_url(source: str) -> None:
     try:
-        require_safe_persisted_source(source, IndexSourceType.GIT_URL.value)
+        require_registered_git_url(source)
     except ValueError as err:
         raise IndexSourceError(str(err)) from err
 

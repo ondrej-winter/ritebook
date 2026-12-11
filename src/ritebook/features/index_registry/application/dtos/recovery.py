@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 
 from ritebook.features.index_registry.application.dtos.index_registry import IndexSourceType
-from ritebook.shared_kernel import require_index_name, require_safe_persisted_source
+from ritebook.features.index_registry.application.dtos.source_locator import require_registered_git_url
+from ritebook.shared_kernel import require_index_name
 from ritebook.shared_kernel.text_safety import require_portable_text
 
 
@@ -22,4 +23,5 @@ class RecoverableIndex:
         if not self.source.strip():
             msg = "Index source must not be empty."
             raise ValueError(msg)
-        require_safe_persisted_source(self.source, self.source_type.value)
+        if self.source_type is IndexSourceType.GIT_URL:
+            require_registered_git_url(self.source)

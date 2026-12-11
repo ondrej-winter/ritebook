@@ -77,6 +77,30 @@ def test_target_planning_protects_the_directory_identified_by_home(
     assert list(home.iterdir()) == []
 
 
+@pytest.mark.parametrize("protected", ["current working directory", "home directory"])
+def test_target_planning_rejects_replacing_an_ancestor_of_a_protected_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, protected: str
+) -> None:
+    target = tmp_path / "Parent"
+    child = target / "sandbox"
+    child.mkdir(parents=True)
+    if protected == "home directory":
+        alias = tmp_path / "configured-home"
+        alias.symlink_to(child, target_is_directory=True)
+        monkeypatch.setenv("HOME", str(alias))
+    else:
+        monkeypatch.chdir(child)
+
+    adapter = FilesystemSkillInstallerAdapter()
+    with pytest.raises(UnsafeInstallPathError, match=f"contains the {protected}"):
+        adapter.plan_target(str(target))
+    equivalent = tmp_path / "parent"
+    if equivalent.exists():
+        with pytest.raises(UnsafeInstallPathError, match=f"contains the {protected}"):
+            adapter.plan_target(str(equivalent))
+    assert adapter.plan_target(str(child / "skills")).canonical_target == str(child / "skills")
+
+
 def test_filesystem_installer_rejects_symlinked_target_ancestor_during_planning(
     tmp_path: Path,
 ) -> None:

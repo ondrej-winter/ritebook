@@ -26,6 +26,38 @@ if TYPE_CHECKING:
 HISTORICAL_DIGEST = "sha256:67f0544e3a9049ae08cc3670b505cb2fa53a11ecf48440c27c2ba2fe7ac2bceb"
 
 
+@pytest.mark.parametrize("option", ["--file", "--lockfile"])
+def test_sync_reports_path_resolution_permission_errors_without_a_traceback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    option: str,
+) -> None:
+    unreadable = tmp_path / "unreadable"
+    real_resolve = Path.resolve
+
+    def deny_resolution(path: Path, *, strict: bool = False) -> Path:
+        if path == unreadable:
+            msg = "raw test filesystem diagnostics"
+            raise PermissionError(msg)
+        return real_resolve(path, strict=strict)
+
+    arguments = ["skills", "sync", "--file", str(tmp_path / "ritebook.toml")]
+    if option == "--file":
+        arguments[-1] = str(unreadable)
+    else:
+        arguments.extend(("--lockfile", str(unreadable)))
+    monkeypatch.setattr(Path, "resolve", deny_resolution)
+
+    assert main(arguments) == 1
+
+    diagnostic = capsys.readouterr().err
+    assert "unable to resolve the selected" in diagnostic
+    assert "raw test filesystem diagnostics" not in diagnostic
+    assert "Traceback" not in diagnostic
+    assert list(tmp_path.iterdir()) == []
+
+
 def _historical_digest_project(tmp_path: Path, git_repository: GitRepositoryFactory) -> SyncProject:
     project = create_sync_project(tmp_path.resolve(), git_repository)
     skill = project.upstream.path / "skills" / "code-review"

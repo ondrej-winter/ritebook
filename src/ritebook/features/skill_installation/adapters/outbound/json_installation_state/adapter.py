@@ -41,6 +41,7 @@ from ritebook.features.skill_installation.application.errors import (
 from ritebook.shared_kernel import require_safe_persisted_source
 from ritebook.shared_kernel.git_sources import require_portable_git_url
 from ritebook.shared_kernel.strict_json import decode_strict_json
+from ritebook.shared_kernel.text_safety import require_portable_text
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -565,6 +566,7 @@ def _require_safe_source(source: str, source_type: str) -> None:
         msg = "installation ownership state contains an unsupported source type"
         raise InstallationPersistenceError(msg)
     try:
+        require_portable_text(source, field_name="Installation source")
         require_safe_persisted_source(source, source_type)
     except ValueError as err:
         msg = "installation state contains an unsafe Git source; reinstall it"
@@ -573,6 +575,8 @@ def _require_safe_source(source: str, source_type: str) -> None:
 
 def _require_owned_target_identity(entry: OwnedInstallation) -> None:
     try:
+        require_portable_text(entry.target, field_name="Installation target")
+        require_portable_text(entry.canonical_target, field_name="Canonical install target path")
         expected = (
             direct_target_id(entry.canonical_target)
             if entry.workflow is InstallationWorkflow.DIRECT

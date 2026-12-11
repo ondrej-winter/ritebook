@@ -30,13 +30,16 @@ def require_portable_git_url(source: str) -> None:
             ):
                 return
         elif (
-            not source.lower().startswith("file:/")
-            and source[1:3] not in {":/", ":\\"}
-            and _REMOTE_GIT_LOCATOR.fullmatch(source)
+            not source.lower().startswith("file:/") and source[1:3] not in {":/", ":\\"} and is_scp_like_git_url(source)
         ):
             return
     msg = "Declared index source must be a Git URL, not a local path or executable Git transport."
     raise ValueError(msg)
+
+
+def is_scp_like_git_url(source: str) -> bool:
+    """Check the supported scp-like SSH locator syntax without portable path rules."""
+    return bool(_REMOTE_GIT_LOCATOR.fullmatch(source))
 
 
 def _has_valid_url_authority(parsed: SplitResult) -> bool:

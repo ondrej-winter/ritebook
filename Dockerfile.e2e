@@ -2,7 +2,8 @@
 
 # Dedicated clean-wheel test runner for Docker E2E checks.
 # This image is intentionally not production runtime packaging.
-FROM ghcr.io/astral-sh/uv:0.9.5 AS uv
+# Keep the CI dependency tooling at or above the repository's uv floor.
+FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
 
 FROM python:3.13-slim AS wheel-builder
 

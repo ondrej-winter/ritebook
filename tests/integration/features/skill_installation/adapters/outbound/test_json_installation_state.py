@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import stat
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -393,6 +394,37 @@ def test_direct_ownership_rejects_invalid_identity_before_use(tmp_path: Path, ch
     with pytest.raises(InstallationPersistenceError):
         JsonInstallationStateAdapter().read_ownership(str(path))
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("field", ["source", "target", "canonical_target"])
+@pytest.mark.parametrize("character", ["\n", "\x7f", "\x85", "\ud800"])
+def test_ownership_rejects_nonportable_path_text_at_both_boundaries(
+    tmp_path: Path,
+    field: str,
+    character: str,
+) -> None:
+    entry = owned_installation()
+    record = _owned_json()
+    # Historical sync entries bind the portable target, not the canonical path.
+    # A direct entry binds the canonical path, not the display target.
+    if field == "target":
+        entry = replace(
+            entry, workflow=InstallationWorkflow.DIRECT, target_id=_bytes_digest(entry.canonical_target.encode())
+        )
+        record = _direct_owned_json()
+    value = f"{record[field]}{character}private-path-value"
+    record[field] = value
+    path = tmp_path / "installations.json"
+    path.write_text(json.dumps({"schema_version": 3, "installations": [record]}), encoding="utf-8")
+    adapter = JsonInstallationStateAdapter()
+
+    with pytest.raises(InstallationPersistenceError) as read_error:
+        adapter.read_ownership(str(path))
+    with pytest.raises(InstallationPersistenceError) as write_error:
+        adapter.ownership_file((replace(entry, **{field: value}),), str(path))
+
+    assert "private-path-value" not in str(read_error.value)
+    assert "private-path-value" not in str(write_error.value)
 
 
 @pytest.mark.parametrize(

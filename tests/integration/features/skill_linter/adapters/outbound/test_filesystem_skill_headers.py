@@ -313,8 +313,12 @@ def test_both_apis_report_missing_closing_delimiter_at_the_exact_byte_limit(tmp_
 
 @pytest.mark.parametrize(
     "prefix",
-    [b"---\nname: alpha\ndescription: Alpha skill.\n---\n", b"# No frontmatter\n"],
-    ids=["valid-header", "missing-header"],
+    [
+        b"---\nname: alpha\ndescription: Alpha skill.\n---\n",
+        b"# No frontmatter\n",
+        b"---\nname: alpha\ndescription: Alpha skill.\n# " + b"x" * 65_536 + b"\n---\n",
+    ],
+    ids=["valid-header", "missing-header", "oversized-header"],
 )
 def test_both_apis_require_valid_utf8_in_the_body(tmp_path: Path, prefix: bytes) -> None:
     skill_file = tmp_path / "alpha" / "SKILL.md"

@@ -311,4 +311,6 @@ index bytes (AC4, AC6). The owning workflow specs link to their adapter checks; 
 [installed-wheel provenance scenarios](../../tests/e2e/test_installation_provenance_workflow.py)
 exercise the binding across features. The [CLI adapter tests](../../tests/unit/adapters/inbound/cli/test_adapter.py)
 check that path diagnostics escape controls and undecodable filesystem bytes
-without losing ordinary Unicode (AC7).
+without losing ordinary Unicode (AC7). The
+[installation ownership state tests](../../tests/integration/features/skill_installation/adapters/outbound/test_json_installation_state.py)
+verify rejection of non-portable source and target text on both read and write (AC7).

@@ -321,6 +321,8 @@ Docker E2E. It must not silently skip Docker when Docker is unavailable.
   synchronization workflows.
 - `tests/e2e/test_installation_provenance_workflow.py`: bound-commit installation
   and pre-copy provenance mismatch rejection.
+- `tests/e2e/test_sync_catalog_workflow.py`: checkout-driven and personal sync,
+  including a target basename at the test filesystem's component-length limit.
 - `tests/e2e/test_skill_contribution_workflow.py`: contribution workflow.
 - `.github/workflows/ci-cd.yaml`: mandatory Docker E2E and release dependency.
 - `README.md` and `AGENTS.md`: canonical local validation commands and concise

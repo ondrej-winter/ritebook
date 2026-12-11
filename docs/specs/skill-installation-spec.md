@@ -109,7 +109,8 @@ run that rejects the target layout.
 - `--force` does not authorize replacement of symlinks, regular files, special
   files, dangerous paths, unsafe ancestry, invalid source trees, or targets that
   changed after inspection. The filesystem root, user home, and working
-  directory remain protected even when named by a different path spelling.
+  directory remain protected even when named by a different path spelling or
+  when a requested replacement would remove them through an ancestor.
 
 ### R2 — Requirements and portable target identity
 
@@ -707,14 +708,16 @@ builds, and Docker E2E. Report unavailable checks as unverified.
   cover typed errors on denied target inspection. The
   [requirements reader tests](../../tests/integration/features/skill_installation/adapters/outbound/test_toml_requirements_reader.py)
   verify invalid UTF-8 produces a manifest diagnostic and sync refuses a
-  nonregular manifest without blocking or writing a lockfile.
+  nonregular manifest without blocking or writing a lockfile. [Source-CLI
+  tests](../../tests/integration/test_sync_workflows.py) cover permission errors
+  resolving the selected manifest or lockfile without a traceback or writes.
 - The [landed reconciliation use case](../../src/ritebook/features/skill_installation/application/use_cases/reconcile_landed_skills.py)
   validates the selected schema-v3 snapshot and replaces only the lockfile. Its
   writer rechecks the inspected bytes and installed trees before replacement.
 
 | Acceptance checks | Current evidence |
 | --- | --- |
-| AC1 | [Filesystem transaction tests](../../tests/integration/features/skill_installation/adapters/outbound/test_installation_transaction.py) cover physical ownership identity, long target and custom ownership registry names, ownership directory I/O failures, verified recovery before backup removal, and an unverifiable live tree in a legacy journal. [Source-CLI tests](../../tests/integration/test_sync_workflows.py) exercise rejection of installer-state overlap before staging. Application, process recovery, and installed-wheel workflows cover locking, rollback, and recovery. |
+| AC1 | [Filesystem transaction tests](../../tests/integration/features/skill_installation/adapters/outbound/test_installation_transaction.py) cover physical ownership identity, long target and custom ownership registry names, ownership directory I/O failures, verified recovery before backup removal, and an unverifiable live tree in a legacy journal. [Source-CLI tests](../../tests/integration/test_sync_workflows.py) exercise rejection of installer-state overlap before staging. [Target adapter tests](../../tests/integration/features/skill_installation/adapters/outbound/test_filesystem_installer.py) cover protection of ancestors of the home or working directory, including equivalent filesystem spellings. Application, process recovery, and installed-wheel workflows cover locking, rollback, and recovery. |
 | AC2 | [Sync catalog workflow tests](../../tests/integration/test_sync_catalogs.py), reconciliation tests, and installed-wheel exact/collection selection exercise candidate resolution and activation. |
 | AC3 | Filesystem-installer tests check an independent globally sorted digest vector, content, path, executable bits, symlinks, and special files. [Sync workflow tests](../../tests/integration/test_sync_workflows.py) exercise historical digests with unchanged and edited installations. |
 | AC4, AC7 | Mixed successful/edited/unmanaged reconciliation, deterministic partial-state rendering, terminal-safe CLI tests, and installed-wheel force and contribution workflows. |
@@ -728,3 +731,4 @@ builds, and Docker E2E. Report unavailable checks as unverified.
 | AC19 | [Landed lockfile integration tests](../../tests/integration/features/skill_installation/test_landed_reconciliation.py) cover targeted updates, preserved unrelated state, a manifest mismatch within the same target root, concurrent changes, and failures before and after replacement. |
 | AC20 | [Installed-wheel provenance tests](../../tests/e2e/test_installation_provenance_workflow.py) verify that direct install and sync preserve tracked bytes and executable modes despite Git export attributes. |
 | AC21 | [Personal sync integration tests](../../tests/integration/test_user_skill_sync.py) cover initialization, scope and path isolation (including hard-link aliases), multi-client installation and updates, and preserved edits. The [installed-wheel test](../../tests/e2e/test_sync_catalog_workflow.py) covers a personal manifest with a declared catalog and sync from different working directories. |
+| AC22 | [Source-CLI sync tests](../../tests/integration/test_sync_workflows.py) cover rejection of another manifest's lockfile and reuse of a relocated matching pair. |

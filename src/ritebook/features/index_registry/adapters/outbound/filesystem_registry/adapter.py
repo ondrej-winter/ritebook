@@ -27,12 +27,12 @@ from ritebook.features.index_registry.application.dtos import (
     RecoverableIndex,
     RegisteredIndex,
 )
+from ritebook.features.index_registry.application.dtos.source_locator import require_registered_git_url
 from ritebook.features.index_registry.application.errors import (
     IndexRegistryBusyError,
     IndexRegistryPersistenceError,
     RegistryDurabilityError,
 )
-from ritebook.shared_kernel import require_safe_persisted_source
 from ritebook.shared_kernel.strict_json import StrictJsonError, decode_strict_json
 
 if TYPE_CHECKING:
@@ -471,7 +471,8 @@ def _entry_from_json(payload: object) -> RegisteredIndex:
     if payload["source_cache_path"] is not None:
         _require_absolute_binding_path(payload["source_cache_path"])
     try:
-        require_safe_persisted_source(source, source_type.value)
+        if source_type is IndexSourceType.GIT_URL:
+            require_registered_git_url(source)
     except ValueError as err:
         msg = "index registry contains an unsafe Git source; remove and regenerate it"
         raise IndexRegistryPersistenceError(msg) from err
@@ -504,7 +505,8 @@ def _require_absolute_binding_path(value: object) -> None:
 
 def _entry_to_json(entry: RegisteredIndex) -> dict[str, Any]:
     try:
-        require_safe_persisted_source(entry.source, entry.source_type.value)
+        if entry.source_type is IndexSourceType.GIT_URL:
+            require_registered_git_url(entry.source)
     except ValueError as err:
         msg = "refusing to persist an unsafe Git source"
         raise IndexRegistryPersistenceError(msg) from err

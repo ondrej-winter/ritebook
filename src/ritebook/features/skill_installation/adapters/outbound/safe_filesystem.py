@@ -37,7 +37,7 @@ def directory_identity(path: Path, *, follow_symlinks: bool = False) -> tuple[in
 
 
 def require_unprotected_install_target(path: Path) -> None:
-    """Refuse the root, home and working directories, including equivalent spellings."""
+    """Refuse to replace protected directories directly or through an ancestor."""
     try:
         actual = directory_identity(path)
         for label, protected in (
@@ -49,6 +49,12 @@ def require_unprotected_install_target(path: Path) -> None:
                 actual is not None and actual == directory_identity(protected, follow_symlinks=True)
             ):
                 msg = f"target {path} resolves to {label}"
+                raise UnsafeInstallPathError(msg)
+            if actual is not None and any(
+                actual == directory_identity(parent, follow_symlinks=True)
+                for parent in (*protected.parents, *protected.resolve().parents)
+            ):
+                msg = f"target {path} contains {label}"
                 raise UnsafeInstallPathError(msg)
     except OSError as err:
         msg = "installation target cannot be checked against protected directories"

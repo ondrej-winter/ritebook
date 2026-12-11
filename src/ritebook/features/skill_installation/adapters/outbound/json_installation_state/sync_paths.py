@@ -23,7 +23,11 @@ def resolve_sync_paths(requirements_file: str, lockfile_path: str | None) -> Syn
     """Reserve user paths and keep project lockfile overrides independent."""
     user_manifest = user_requirements_path()
     user_lockfile = user_manifest.with_name("ritebook.lock")
-    requested = Path(requirements_file).expanduser().absolute()
+    try:
+        requested = Path(requirements_file).expanduser().absolute()
+    except (OSError, RuntimeError) as err:
+        msg = "unable to resolve the selected requirements file; check its path and permissions"
+        raise RequirementsReadError(msg) from err
     user_scope = requested == user_manifest
     if user_scope:
         if lockfile_path is not None:
@@ -33,16 +37,22 @@ def resolve_sync_paths(requirements_file: str, lockfile_path: str | None) -> Syn
         requirements = user_manifest
         lockfile = user_lockfile
     else:
-        requirements = requested.resolve(strict=False)
+        requirements = _resolve_project_path(requested, label="requirements file")
         if any(_same_spelling(path, user_manifest) for path in (requested, requirements)) or _is_hardlink_alias(
             requirements, user_manifest
         ):
             msg = "select user requirements directly with skills sync --user, not through an alias"
             raise RequirementsReadError(msg)
-        selected = (
-            Path(lockfile_path).expanduser() if lockfile_path is not None else requirements.with_name("ritebook.lock")
-        )
-        lockfile = selected.resolve(strict=False)
+        try:
+            selected = (
+                Path(lockfile_path).expanduser()
+                if lockfile_path is not None
+                else requirements.with_name("ritebook.lock")
+            ).absolute()
+        except (OSError, RuntimeError) as err:
+            msg = "unable to resolve the selected sync lockfile; check its path and permissions"
+            raise RequirementsReadError(msg) from err
+        lockfile = _resolve_project_path(selected, label="sync lockfile")
         if _is_in_legacy_project_directory(absolute_path(selected), requirements) or _is_in_legacy_project_directory(
             lockfile, requirements
         ):
@@ -50,7 +60,7 @@ def resolve_sync_paths(requirements_file: str, lockfile_path: str | None) -> Syn
             raise RequirementsReadError(msg)
         if any(
             _same_spelling(candidate, reserved)
-            for candidate in (selected.absolute(), lockfile)
+            for candidate in (selected, lockfile)
             for reserved in (user_manifest, user_lockfile)
         ):
             msg = "project lockfile must not overwrite user configuration"
@@ -65,6 +75,14 @@ def resolve_sync_paths(requirements_file: str, lockfile_path: str | None) -> Syn
         requirements_reference=manifest_reference_for(requirements, lockfile),
         user_scope=user_scope,
     )
+
+
+def _resolve_project_path(path: Path, *, label: str) -> Path:
+    try:
+        return path.resolve(strict=False)
+    except (OSError, RuntimeError) as err:
+        msg = f"unable to resolve the selected {label}; check its path and permissions"
+        raise RequirementsReadError(msg) from err
 
 
 def manifest_reference_for(requirements: Path, lockfile: Path) -> str:

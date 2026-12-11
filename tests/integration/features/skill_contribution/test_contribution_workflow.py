@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 from subprocess import CalledProcessError
@@ -138,6 +139,68 @@ def test_dislocated_lockfile_uses_explicit_manifest_instead_of_decoy_targets(
     assert "Already upstream on" in result.stdout
     assert project.lockfile.read_bytes() != before
     assert not (root / "reviews").exists()
+
+
+@pytest.mark.parametrize("override", ["--lockfile", "--file"])
+def test_contribution_reports_paths_the_filesystem_cannot_inspect(
+    tmp_path: Path, git_repository: GitRepositoryFactory, override: str
+) -> None:
+    root = tmp_path.resolve()
+    project = create_sync_project(root, git_repository)
+    project.sync().check_returncode()
+    (project.target / "guide.md").write_text("Review edit\n")
+    before = project.lockfile.read_bytes()
+    reviews = root / "reviews"
+    oversized_component = "x" * (os.pathconf(root, "PC_NAME_MAX") + 1)
+    paths = {"--lockfile": str(project.lockfile), "--file": str(project.requirements)}
+    paths[override] = str(root / oversized_component)
+
+    result = project.cli(
+        "skills",
+        "contribute",
+        REFERENCE,
+        "--contribution-root",
+        str(reviews),
+        *(part for pair in paths.items() for part in pair),
+    )
+
+    assert result.returncode == 1, result.stdout
+    assert "ritebook: error:" in result.stderr
+    assert override in result.stderr
+    assert "Traceback" not in result.stderr
+    assert project.lockfile.read_bytes() == before
+    assert not reviews.exists()
+
+
+def test_contribution_reports_unavailable_git_without_modifying_review_state(
+    tmp_path: Path, git_repository: GitRepositoryFactory
+) -> None:
+    root = tmp_path.resolve()
+    project = create_sync_project(root, git_repository)
+    project.sync().check_returncode()
+    (project.target / "guide.md").write_text("Review edit\n")
+    before = project.lockfile.read_bytes()
+    reviews = root / "reviews"
+    project.environment["PATH"] = str(root)
+
+    result = project.cli(
+        "skills",
+        "contribute",
+        REFERENCE,
+        "--lockfile",
+        str(project.lockfile),
+        "--file",
+        str(project.requirements),
+        "--contribution-root",
+        str(reviews),
+    )
+
+    assert result.returncode == 1, result.stdout
+    assert "Git is installed and available on PATH" in result.stderr
+    assert REFERENCE in result.stderr
+    assert "Traceback" not in result.stderr
+    assert project.lockfile.read_bytes() == before
+    assert not reviews.exists()
 
 
 def test_contribution_targets_the_recorded_branch_after_source_default_changes(

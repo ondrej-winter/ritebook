@@ -31,11 +31,15 @@ def run_git(repository: Path, *args: str, input_bytes: bytes | None = None) -> s
     ):
         environment.pop(key, None)
     environment.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
-    return subprocess.run(  # noqa: S603 - fixed Git program and isolated arguments.
-        ("git", "--no-pager", "-c", "core.hooksPath=/dev/null", "-C", str(repository), *args),  # noqa: S607
-        check=False,
-        capture_output=True,
-        stdin=subprocess.DEVNULL if input_bytes is None else None,
-        input=input_bytes,
-        env=environment,
-    )
+    try:
+        return subprocess.run(  # noqa: S603 - fixed Git program and isolated arguments.
+            ("git", "--no-pager", "-c", "core.hooksPath=/dev/null", "-C", str(repository), *args),  # noqa: S607
+            check=False,
+            capture_output=True,
+            stdin=subprocess.DEVNULL if input_bytes is None else None,
+            input=input_bytes,
+            env=environment,
+        )
+    except OSError as err:
+        msg = "could not run Git; ensure Git is installed and available on PATH"
+        raise ContributionGitError(msg) from err

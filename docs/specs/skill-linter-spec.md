@@ -313,7 +313,8 @@ an acceptance check for a distinct behavior.
   exact filename discovery, failure when a directory entry cannot be inspected,
   rejection of reserved catalog segments before header parsing, opening
   delimiter diagnostics independent of the body size, a missing closing
-  delimiter at the exact byte limit, and typed YAML failure handling in both
+  delimiter at the exact byte limit, the full-file UTF-8 check even when
+  frontmatter exceeds the byte limit, and typed YAML failure handling in both
   validation APIs (AC1–AC3, AC7). The
   [CLI adapter tests](../../tests/unit/adapters/inbound/cli/test_adapter.py)
   cover error rendering and exit behavior, including an empty root (AC1, AC3).

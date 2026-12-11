@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from typing import TYPE_CHECKING
 
@@ -14,14 +15,15 @@ if TYPE_CHECKING:
     from tests.e2e.conftest import CliRunner, GitRepositoryFactory, SkillWriter
 
 
-@pytest.mark.parametrize("target_name", ["installed", "s" * 240], ids=["ordinary-target", "long-target"])
+@pytest.mark.parametrize("at_name_limit", [False, True], ids=["ordinary-target", "name-limit-target"])
 def test_checkout_driven_sync_installs_and_reuses_project_binding_without_registration(
     tmp_path: Path,
     run_cli: CliRunner,
     git_repository: GitRepositoryFactory,
     write_valid_skill: SkillWriter,
     registry_path: Path,
-    target_name: str,
+    *,
+    at_name_limit: bool,
 ) -> None:
     source = git_repository(tmp_path / "source")
     skill = write_valid_skill("example", "Helps with an example.")
@@ -33,6 +35,7 @@ def test_checkout_driven_sync_installs_and_reuses_project_binding_without_regist
     source.commit_all("Publish example")
     consumer = tmp_path / "consumer"
     consumer.mkdir()
+    target_name = "s" * os.pathconf(consumer, "PC_NAME_MAX") if at_name_limit else "installed"
     manifest = consumer / "skills.toml"
     manifest.write_text(
         f"""

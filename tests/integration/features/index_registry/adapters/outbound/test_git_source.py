@@ -301,6 +301,17 @@ def test_git_source_adapter_rejects_url_user_info_before_git_or_cache_mutation(
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("source", ["https:///missing-host.git", "unsupported::opaque-locator"])
+def test_git_source_adapter_rejects_invalid_locators_before_git_or_cache_writes(tmp_path: Path, source: str) -> None:
+    runner = RecordingRunner()
+
+    with pytest.raises(IndexSourceError, match="Git URL or an existing local clone path"):
+        GitSourceAdapter(runner).prepare_source(source, str(tmp_path))
+
+    assert runner.commands == []
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_git_source_adapter_accepts_scp_like_ssh_username(tmp_path: Path) -> None:
     runner = RecordingRunner()
 

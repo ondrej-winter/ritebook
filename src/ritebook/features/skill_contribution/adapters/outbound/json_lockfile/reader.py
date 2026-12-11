@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, cast
 
+from ritebook.adapters.outbound.filesystem.regular_file import read_regular_file
 from ritebook.adapters.outbound.filesystem.user_requirements import (
     is_hardlink_alias,
     requirements_target_root,
@@ -180,16 +181,13 @@ def _parse_lock_records(payload: dict[str, object]) -> tuple[tuple[_ParsedEntry,
 
 
 def _read_payload(path: Path) -> tuple[dict[str, object], str]:
-    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
-        msg = "lockfile path must not use symbolic links"
-        raise ContributionLockfileReadError(msg)
-    if not path.is_file():
-        msg = f"lockfile cannot be read: {path}"
-        raise ContributionLockfileReadError(msg)
     try:
-        content = path.read_bytes()
+        if any(parent.is_symlink() for parent in reversed(path.parents)) or path.is_symlink():
+            msg = "lockfile path must not use symbolic links; select a safe --lockfile <path>"
+            raise ContributionLockfileReadError(msg)
+        content = read_regular_file(path)
     except OSError as err:
-        msg = f"lockfile cannot be read: {path}"
+        msg = "lockfile cannot be read; select a readable regular file with --lockfile <path>"
         raise ContributionLockfileReadError(msg) from err
 
     try:
@@ -216,13 +214,20 @@ def _manifest_path(lockfile: Path, stored: object, provided: str | None) -> Path
         manifest = lockfile.parent / relative
     else:
         raise _ambiguous_manifest_error()
-    if not manifest.is_file() or manifest.is_symlink() or any(parent.is_symlink() for parent in manifest.parents):
-        msg = "requirements file is unavailable or unsafe; supply --file <manifest>"
-        raise ContributionLockfileReadError(msg)
     try:
+        if (
+            any(parent.is_symlink() for parent in reversed(manifest.parents))
+            or manifest.is_symlink()
+            or not manifest.is_file()
+        ):
+            raise _unavailable_manifest_error()
         return manifest.resolve(strict=True)
     except OSError as err:
-        raise _ambiguous_manifest_error() from err
+        raise _unavailable_manifest_error() from err
+
+
+def _unavailable_manifest_error() -> ContributionLockfileReadError:
+    return ContributionLockfileReadError("requirements file is unavailable or unsafe; supply --file <manifest>")
 
 
 def _ambiguous_manifest_error() -> ContributionLockfileReadError:

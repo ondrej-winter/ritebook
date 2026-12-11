@@ -1,6 +1,7 @@
 import json
 import os
 import stat
+from dataclasses import replace
 from pathlib import Path
 from typing import TextIO
 
@@ -59,6 +60,9 @@ def test_filesystem_registry_rejects_schema_v1_without_migration(
     "entries",
     [
         [{"name": "alpha", "source": "https://user:sentinel-secret@example.com/skills.git", "source_type": "git_url"}],
+        [{"name": "alpha", "source": "relative-checkout", "source_type": "git_url"}],
+        [{"name": "alpha", "source": "https:///missing-host.git", "source_type": "git_url"}],
+        [{"name": "alpha", "source": "unsupported::opaque-locator", "source_type": "git_url"}],
         [{"name": "../outside", "source": "git@example.com:skills.git", "source_type": "git_url"}],
         [{"name": "alpha", "source": "git@example.com:skills.git", "source_type": "unknown"}],
         [{"name": "alpha", "source": 1, "source_type": "git_url"}],
@@ -82,6 +86,45 @@ def test_recovery_rejects_unsafe_or_ambiguous_registrations_without_writing(
 
     assert "sentinel-secret" not in str(error.value)
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "file:///var/git/skills.git",
+        "file://LOCALHOST/var/git/skills.git",
+        "git+ssh://git.example.com:8022/skills.git",
+        "https://git.example.com/skills.git?parameter=value#fragment",
+        "git@git.example.com:tools/skills.git",
+        "x:/tools/skills.git",
+    ],
+)
+def test_registry_round_trips_supported_git_url_spellings(tmp_path: Path, source: str) -> None:
+    path = tmp_path / "indexes.json"
+    registry = FilesystemIndexRegistry()
+    binding = replace(entry(), source=source)
+
+    registry.upsert(binding, str(path))
+
+    assert registry.list(str(path)) == (binding,)
+
+
+def test_registry_rejects_mislabeled_sources_on_read_and_write(tmp_path: Path) -> None:
+    path = tmp_path / "indexes.json"
+    registry = FilesystemIndexRegistry()
+    invalid_source = "relative-checkout"
+    registry.upsert(entry(), str(path))
+    original = path.read_bytes()
+
+    with pytest.raises(IndexRegistryPersistenceError, match="unsafe Git source"):
+        registry.upsert(replace(entry(), source=invalid_source), str(path))
+
+    assert path.read_bytes() == original
+    payload = json.loads(original)
+    payload["indexes"][0]["source"] = invalid_source
+    path.write_text(json.dumps(payload))
+    with pytest.raises(IndexRegistryPersistenceError, match="unsafe Git source"):
+        registry.list(str(path))
 
 
 def test_recovery_commit_failure_preserves_legacy_registration(

@@ -124,6 +124,8 @@ def _read_frontmatter_lines(
                 remaining = MAX_FRONTMATTER_BYTE_COUNT - byte_count
                 raw_line = file.readline(remaining + 1)
                 if len(raw_line) > remaining:
+                    # Preserve the whole-file UTF-8 check without extending the YAML buffer.
+                    _validate_remaining_utf8(file, prefix=raw_line)
                     return _frontmatter_size_error()
                 if not raw_line:
                     break

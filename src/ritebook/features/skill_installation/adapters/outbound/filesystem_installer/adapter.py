@@ -294,8 +294,13 @@ def _safe_target_path(value: str) -> Path:
 
 def _require_no_symlink_components(target_path: Path, value: str) -> None:
     absolute_target = target_path.absolute()
-    for path in (absolute_target, *absolute_target.parents):
-        if path.is_symlink():
+    for path in (*reversed(absolute_target.parents), absolute_target):
+        try:
+            mode = path.stat(follow_symlinks=False).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        # Path.is_symlink() suppresses permission errors on Python 3.14.
+        if stat.S_ISLNK(mode):
             msg = f"target {value} contains a symlink path and cannot be used safely"
             raise UnsafeInstallPathError(msg)
 

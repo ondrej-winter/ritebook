@@ -118,18 +118,20 @@ def test_filesystem_installer_rejects_symlinked_target_ancestor_during_planning(
     assert list(outside.iterdir()) == []
 
 
+@pytest.mark.parametrize("denied_component", ["target", "ancestor"])
 def test_filesystem_installer_reports_target_permission_denial_during_planning(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, denied_component: str
 ) -> None:
     target = tmp_path / "restricted" / "code-review"
+    denied_path = target if denied_component == "target" else target.parent
     original_stat = Path.stat
 
-    def stat_with_denied_target(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
-        if path == target:
+    def stat_with_denied_component(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == denied_path:
             raise PermissionError(errno.EACCES, "permission denied")
         return original_stat(path, follow_symlinks=follow_symlinks)
 
-    monkeypatch.setattr(Path, "stat", stat_with_denied_target)
+    monkeypatch.setattr(Path, "stat", stat_with_denied_component)
 
     with pytest.raises(UnsafeInstallPathError, match="installation target cannot be inspected safely"):
         FilesystemSkillInstallerAdapter().plan_target(str(target))
